@@ -32,7 +32,7 @@ class Menu extends \Opencart\System\Engine\Controller {
 		$query = 'user_token=' . $this->session->data['user_token'];
 		$item = [
 			'id'       => 'menu-' . $package->code(),
-			'name'     => htmlspecialchars($title, ENT_QUOTES, 'UTF-8') . ' <i class="' . $menu['icon'] . ' float-end lh-base" aria-hidden="true"></i>',
+			'name'     => htmlspecialchars($title, ENT_QUOTES, 'UTF-8'),
 			'href'     => $this->url->link($menu['route'], $query),
 			'children' => [],
 			'sort'     => self::sortKey($menu['sort_order'], $title)
@@ -68,6 +68,11 @@ class Menu extends \Opencart\System\Engine\Controller {
 				];
 				$item['href'] = '';
 			}
+		}
+
+		// OpenCart already draws a disclosure arrow for a parent item.
+		if (!$item['children']) {
+			$item['name'] .= ' <i class="' . $menu['icon'] . ' float-end lh-base" aria-hidden="true"></i>';
 		}
 
 		$data['menus'] ??= [];
