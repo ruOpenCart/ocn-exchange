@@ -2,6 +2,7 @@
 from hashlib import sha256
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import zipfile
@@ -13,7 +14,13 @@ CANDIDATE = ROOT / 'dist/ocn_exchange.ocmod.zip'
 
 
 def baseline(tmp, ref):
-    # The two historical builders use the same pinned Composer packages as the RC.
+    # The historical builders use the same pinned Composer packages as the target.
+    if ref == '271c171':
+        # Reuse the exact tested RC2 artifact when available, otherwise rebuild from its commit.
+        path = ROOT / 'dist/1.0.0-rc.2' / CANDIDATE.name
+        if path.is_file():
+            assert sha256(path.read_bytes()).hexdigest() == '21d82c3bcbbbaaa4b78ec1de036abdb70070a716d1137b82fb7af8c6abd725eb'
+            return path
     directory = tmp / ref
     source = tmp / (ref + '.zip')
     subprocess.run(['git', '-C', ROOT, 'archive', '--format=zip', '-o', source, ref], check=True)
@@ -39,7 +46,12 @@ def matrix(platform, peaks, browser, base, token, api, request, sql, upload, mod
     web = tmp / 'upload'
     package = web / 'extension' / CODE
     assert tmp.name.startswith('ocnx-') and (tmp / 'db').resolve() == Path(sql('SELECT @@datadir')).resolve()
-    candidate = json.loads((ROOT / 'ocn_exchange.ocmod/install.json').read_text())['version']
+    manifest = json.loads((ROOT / 'ocn_exchange.ocmod/install.json').read_text())
+    candidate = manifest['version']
+    checksum = sha256(CANDIDATE.read_bytes()).hexdigest()
+    print(platform, 'testing', candidate, checksum, flush=True)
+    with zipfile.ZipFile(CANDIDATE) as archive:
+        assert json.loads(archive.read('install.json')) == manifest and not archive.testzip()
     from platforms import activate
     activate(platform, api, sql, upload, request, browser, base)
     original = digest(web)
@@ -48,8 +60,17 @@ def matrix(platform, peaks, browser, base, token, api, request, sql, upload, mod
     def installed(version):
         assert sql("SELECT version FROM oc_extension_install WHERE code='ocn_exchange'") == version
         assert sql("SELECT COUNT(*) FROM oc_event WHERE code='ocn_exchange_ocn_menu'") == '1'
-        assert version in request(ROUTE)
-        assert 'form-exchange' in request(ROUTE)
+        page = request(ROUTE)
+        assert 'form-exchange' in page
+        panel = page.split('class="ocn-version"', 1)[1].split('</table>', 1)[0]
+        # A substring check for 1.0.0 would silently accept 1.0.0-rc.2.
+        value = re.search(r'<td class="fw-semibold">\s*([^<]+)(.*?)</td>', panel, re.S)
+        assert value and value[1].strip() == version, version
+        assert ('badge text-bg-warning' in value[2]) == ('-' in version)
+        if version == '1.0.0':
+            assert 'data-ocn-version-check' not in page
+            assert ('data-ocn-theme-version' in panel) == (platform != 'core')
+        assert request(ROUTE).count('id="menu-ocn"') == 1
 
     def remove(ident):
         module('exchange', 'uninstall')
@@ -62,7 +83,10 @@ def matrix(platform, peaks, browser, base, token, api, request, sql, upload, mod
         assert ROUTE not in request('common/dashboard')
         assert not package.exists() or not any(package.rglob('*.php'))
 
-    for ref, version in [('b34bbf6', '1.0.0-beta.1'), ('9bb45c9', '1.0.0-beta.2')]:
+    versions = [('b34bbf6', '1.0.0-beta.1'), ('9bb45c9', '1.0.0-beta.2')]
+    if candidate == '1.0.0':
+        versions.extend([('19fe2d8', '1.0.0-rc.1'), ('271c171', '1.0.0-rc.2')])
+    for ref, version in versions:
         ident = upload('exchange', baseline(tmp, ref))
         module('exchange', 'install')
         installed(version)
@@ -95,4 +119,5 @@ def matrix(platform, peaks, browser, base, token, api, request, sql, upload, mod
           "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME LIKE 'oc_ocn_exchange_%'"), flush=True)
     remove(ident)
     assert original == digest(web), 'Core file changes'
-    print(platform, 'RC clean install, exchange, removal and core checksums OK', flush=True)
+    assert sha256(CANDIDATE.read_bytes()).hexdigest() == checksum, 'Archive changed during run'
+    print(platform, candidate, 'clean install, exchange, removal and core checksums OK', flush=True)

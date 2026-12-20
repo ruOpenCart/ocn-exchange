@@ -49,7 +49,7 @@ def seed(sql, p, first, marker):
         f"SELECT product_id,language_id,model,'','',model,'','' FROM {p}product CROSS JOIN {p}language WHERE {scope}")
     sql(f"INSERT INTO {p}product_code (product_id,code,value) "
         f"SELECT product_id,'SKU',CONCAT('00',model) FROM {p}product WHERE {scope}")
-    # Neither beta records settings changes itself. Seed Kit's shared history for two packages.
+    # These versions do not write settings history themselves. Seed Kit's shared history for two packages.
     for package in ('ocn_exchange', 'ocn_slider'):
         sql(f"INSERT INTO {p}ocn_settings_history (package,scope,category,author,created,payload) "
             f"VALUES ('{package}','{marker}','test','fixture',UTC_TIMESTAMP(),'{{}}')")
@@ -121,7 +121,7 @@ def history(api, state):
 def prepare(api, sql, version):
     """Call after enabling the old package, before replacing any extension files."""
     version = str(version)
-    assert version.endswith(('beta.1', 'beta.2')), version
+    assert version in ('1.0.0-beta.1', '1.0.0-beta.2', '1.0.0-rc.1', '1.0.0-rc.2'), version
     p = prefix(sql)
     first = int(sql(f'SELECT COALESCE(MAX(product_id),0)+1 FROM {p}product'))
     language = sql(f'SELECT MIN(language_id) FROM {p}language')
@@ -131,7 +131,7 @@ def prepare(api, sql, version):
     options = dict(entity='products', model=marker, store_id='0', language_id=language, format='csv',
                    columns=['product_id', 'model', 'sku', 'price', 'quantity'])
     state = dict(version=version, p=p, first=first, marker=marker, options=options, profile=None)
-    if version.endswith('beta.2'):
+    if version != '1.0.0-beta.1':
         name = 'Upgrade ' + marker
         saved = api(PROFILE + 'save', dict(kind='export', name=name, settings=json.dumps(options)))
         state['profile'] = dict(id=saved['id'], name=name, kind='export', settings=options)
