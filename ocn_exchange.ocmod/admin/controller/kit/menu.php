@@ -62,7 +62,7 @@ class Menu extends \Opencart\System\Engine\Controller {
 
 			if ($item['children']) {
 				$item['children'][] = [
-					'name'     => '<i class="fa-solid fa-plus" aria-hidden="true"></i> ' . $this->language->get('ocn_exchange_menu_common_text_add'),
+					'name'     => $this->language->get('ocn_exchange_menu_common_text_add') . ' <i class="fa-solid fa-plus float-end lh-base" aria-hidden="true"></i>',
 					'href'     => $this->url->link($menu['route'], $query),
 					'children' => []
 				];
@@ -71,7 +71,10 @@ class Menu extends \Opencart\System\Engine\Controller {
 		}
 
 		// OpenCart already draws a disclosure arrow for a parent item.
-		if (!$item['children']) {
+		if ($item['children']) {
+			// Reserve the two native markers, including the leading marker's hover margin.
+			$item['name'] = '<span class="d-inline-block align-middle text-break" style="max-width:calc(100% - 64px)">' . $item['name'] . '</span>';
+		} else {
 			$item['name'] .= ' <i class="' . $menu['icon'] . ' float-end lh-base" aria-hidden="true"></i>';
 		}
 
