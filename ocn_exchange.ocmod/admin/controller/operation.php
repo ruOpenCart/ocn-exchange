@@ -40,7 +40,7 @@ class Operation extends \Opencart\System\Engine\Controller {
 
 	private function handle(string $action): void {
 		$this->load->language(self::MODULE);
-		foreach (['operation', 'change', 'import_check', 'import'] as $name) {
+		foreach (['operation', 'change', 'import_check', 'import', 'product_exchange', 'category_exchange', 'catalog_exchange'] as $name) {
 			$this->load->language('extension/ocn_exchange/module/' . $name);
 		}
 		try {

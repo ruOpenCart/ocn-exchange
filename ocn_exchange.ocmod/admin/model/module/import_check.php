@@ -8,7 +8,7 @@ class ImportCheck extends \Opencart\System\Engine\Model {
 	];
 
 	/** @param array<int,array<string,string>> $rows Mapped cells indexed by source row number. */
-	public function check(array $rows, string $key, string $decimal): array {
+	public function check(array $rows, string $key, string $decimal, bool $catalog = false): array {
 		if (!in_array($key, ['product_id', 'sku', 'model'], true) || !in_array($decimal, ['.', ','], true)) {
 			throw new \InvalidArgumentException('Invalid import options');
 		}
@@ -66,7 +66,7 @@ class ImportCheck extends \Opencart\System\Engine\Model {
 		}
 
 		$products = $this->products($ids);
-		$snapshots = $this->snapshots($pairs);
+		$snapshots = $this->snapshots($pairs, $catalog);
 		foreach ($ids as $line => $id) {
 			$row = $rows[$line];
 			$job = $row['export_id'] ?? '';
@@ -75,6 +75,9 @@ class ImportCheck extends \Opencart\System\Engine\Model {
 				continue;
 			}
 			$result = $this->compare($row, $products[$id], $snapshots[$job][$id] ?? null, $jobs[$job]['active'] ?? false, $decimal);
+			if ($catalog && isset($snapshots[$job][$id])) {
+				$result['source'] = $snapshots[$job][$id] + $jobs[$job];
+			}
 			if ($result['status'] === 'changed') {
 				require_once __DIR__ . '/change.php';
 				$result['identity'] = [
@@ -105,14 +108,15 @@ class ImportCheck extends \Opencart\System\Engine\Model {
 		$jobs = [];
 		foreach ($this->db->query($sql)->rows as $job) {
 			$config = json_decode($job['config'], true, flags: JSON_THROW_ON_ERROR);
-			if (!$config['template']) {
-				$jobs[$job['job']] = ['active' => (bool)$job['active'], 'csv' => $config['options']['format'] === 'csv'];
+			if (!$config['template'] && $config['filters']['entity'] === 'products') {
+				$jobs[$job['job']] = ['language_id' => (int)$config['filters']['language_id'],
+					'store_id' => (int)$config['filters']['store_id'], 'active' => (bool)$job['active'], 'csv' => $config['options']['format'] === 'csv'];
 			}
 		}
 		return $jobs;
 	}
 
-	private function snapshots(array $pairs): array {
+	private function snapshots(array $pairs, bool $catalog): array {
 		if (!$pairs) {
 			return [];
 		}
@@ -121,7 +125,7 @@ class ImportCheck extends \Opencart\System\Engine\Model {
 			$conditions[] = "(job='$job' AND product_id IN (" . implode(',', $ids) . '))';
 		}
 		$result = [];
-		$sql = 'SELECT job, product_id, price, quantity, model, sku FROM ' . DB_PREFIX . 'ocn_exchange_snapshot WHERE ' . implode(' OR ', $conditions);
+		$sql = 'SELECT job, product_id, price, quantity, model, sku' . ($catalog ? ',name,status,category' : '') . ' FROM ' . DB_PREFIX . 'ocn_exchange_snapshot WHERE ' . implode(' OR ', $conditions);
 		foreach ($this->db->query($sql)->rows as $snapshot) {
 			$result[$snapshot['job']][$snapshot['product_id']] = $snapshot;
 		}
@@ -224,7 +228,7 @@ class ImportCheck extends \Opencart\System\Engine\Model {
 		return compact('status', 'reason', 'before', 'after');
 	}
 
-	private function normalize(string $field, string $value, string $decimal): ?string {
+	public function normalize(string $field, string $value, string $decimal): ?string {
 		if ($field === 'quantity') {
 			if (!preg_match('/^[0-9]+$/D', $value)) {
 				return null;

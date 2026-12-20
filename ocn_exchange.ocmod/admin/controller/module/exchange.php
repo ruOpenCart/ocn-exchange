@@ -50,18 +50,25 @@ class Exchange extends \Opencart\System\Engine\Controller {
 		$data['can_history'] = $data['can_import'] && $this->user->hasPermission('access', $operation);
 		$write = $data['can_history'] && $data['settings']['status'] && $this->user->hasPermission('modify', 'catalog/product');
 		$data['can_apply'] = $write && $this->user->hasPermission('modify', $import);
+		$data['can_products'] = $this->user->hasPermission('access', 'catalog/product');
+		$data['can_categories'] = $this->user->hasPermission('access', 'catalog/category');
+		$data['can_apply_categories'] = $data['can_apply'] && $data['can_categories'] && $this->user->hasPermission('modify', 'catalog/category');
+		$data['can_profiles'] = $this->user->hasPermission('access', 'extension/ocn_exchange/profile');
+		foreach (['list', 'save', 'delete'] as $action) {
+			$data['profile_urls'][$action] = $this->url->link('extension/ocn_exchange/profile.' . $action, $token);
+		}
 		$data['can_rollback'] = $write && $this->user->hasPermission('modify', $operation);
 		foreach (['preview', 'confirm', 'step', 'pause', 'resume', 'cancel', 'history'] as $action) {
 			$data['operation_urls'][$action] = $this->url->link($operation . '.' . $action, $token);
 		}
 		if ($data['can_import'] && $data['settings']['status']) {
-			foreach (['upload', 'preview', 'start', 'step', 'results', 'report'] as $action) {
+			foreach (['upload', 'preview', 'start', 'step', 'results', 'report', 'template'] as $action) {
 				$data['import_urls'][$action] = $this->url->link($import . '.' . $action, $token);
 			}
 		}
 		$export = 'extension/ocn_exchange/export';
 		$data['can_export'] = $this->user->hasPermission('access', $export) && $this->user->hasPermission('access', 'catalog/product');
-		if ($data['can_export'] && $data['settings']['status']) {
+		if (($data['can_import'] || $data['can_export']) && $data['settings']['status']) {
 			$this->load->model('extension/ocn_exchange/module/export_catalog');
 			$data['export_options'] = $this->model_extension_ocn_exchange_module_export_catalog->options();
 			foreach (['count', 'start', 'step', 'cancel'] as $action) {

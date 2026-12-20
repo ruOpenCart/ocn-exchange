@@ -28,6 +28,7 @@ class Export extends \Opencart\System\Engine\Controller {
 
 	private function handle(string $action): void {
 		$this->load->language(self::MODULE);
+		$this->load->language('extension/ocn_exchange/module/catalog_exchange');
 		try {
 			$download = $action === 'download';
 			if ($this->request->server['REQUEST_METHOD'] !== ($download ? 'GET' : 'POST')
@@ -57,7 +58,9 @@ class Export extends \Opencart\System\Engine\Controller {
 						throw new \DomainException('error_empty_export');
 					}
 					$options = $this->format($post);
-					$result = $jobs->start($settings, compact('filters', 'options', 'template') + $counts);
+					$this->load->model('extension/ocn_exchange/module/profile');
+					$profile = $this->model_extension_ocn_exchange_module_profile->label((int)($post['profile_id'] ?? 0), 'export');
+					$result = $jobs->start($settings, compact('filters', 'options', 'template', 'profile') + $counts);
 				}
 			} else {
 				$id = ($download ? $this->request->get : $post)['job'] ?? '';
@@ -85,7 +88,11 @@ class Export extends \Opencart\System\Engine\Controller {
 	}
 
 	private function filters(array $post, array $options): array {
-		$out = [];
+		$out = ['entity' => $post['entity'] ?? 'products'];
+		if (!in_array($out['entity'], ['products','categories'], true)
+			|| ($out['entity'] === 'categories' && !$this->user->hasPermission('access', 'catalog/category'))) {
+			throw new \DomainException('error_permission');
+		}
 		foreach (['store', 'language', 'category', 'manufacturer'] as $key) {
 			$value = $post[$key . '_id'] ?? '0';
 			$allowed = array_column($options[$key === 'category' ? 'categories' : $key . 's'], 'id');
@@ -123,17 +130,21 @@ class Export extends \Opencart\System\Engine\Controller {
 
 	private function format(array $post): array {
 		$columns = $post['columns'] ?? [];
-		if (!is_array($columns) || !array_is_list($columns) || !in_array('product_id', $columns, true)) {
+		$categories = ($post['entity'] ?? '') === 'categories';
+		$allowed = $categories ? ['category_id','category_path','name','parent_id','parent_path','status'] : self::COLUMNS;
+		if (!is_array($columns) || !array_is_list($columns) || !in_array($categories ? 'category_id' : 'product_id', $columns, true)) {
 			throw new \DomainException('error_export_options');
 		}
 		$header = [];
 		foreach ($columns as $column) {
-			if (!in_array($column, self::COLUMNS, true) || isset($header[$column])) {
+			if (!in_array($column, $allowed, true) || isset($header[$column])) {
 				throw new \DomainException('error_export_options');
 			}
 			$header[$column] = $this->language->get('column_' . $column);
 		}
-		$header['export_id'] = $this->language->get('column_export_id');
+		if (!$categories) {
+			$header['export_id'] = $this->language->get('column_export_id');
+		}
 		$format = $post['format'] ?? '';
 		$delimiter = $post['delimiter'] ?? ';';
 		$decimal = $post['decimal'] ?? '.';

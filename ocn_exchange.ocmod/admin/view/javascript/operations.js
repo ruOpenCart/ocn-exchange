@@ -8,6 +8,7 @@
     const get = id => document.getElementById('operation-' + id);
     const history = id => document.getElementById('history-' + id);
     const apply = document.getElementById('import-apply');
+    const modes = {prices: ui.modePrices, products: ui.modeProducts, categories: ui.modeCategories};
     const progress = get('progress');
     const error = get('error');
     const state = get('state');
@@ -103,6 +104,14 @@
             const result = await post('preview', {...params, skip});
             if (source !== params) return;
             const rollback = result.type === 'rollback';
+            const catalog = !!result.mode && result.mode !== 'prices';
+            dialog.querySelectorAll('[data-plan-catalog]').forEach(node => node.hidden = !catalog);
+            dialog.querySelectorAll('[data-plan-prices]').forEach(node => node.hidden = catalog);
+            get('title').textContent = (rollback ? ui.textRollback : ui.textApply) + ' · ' + modes[result.mode || 'prices'];
+            get('create-warning').hidden = !Number(result.new_count);
+            get('new').textContent = result.new_count || 0;
+            get('scope').hidden = !rollback && result.mode === 'categories';
+            get('shared').hidden = result.mode === 'categories';
             const blocked = Number(result.excluded) > 0 && !skip;
             const allowed = !blocked && Number(result.total) > 0 && !!result.token;
             summary(result);
@@ -116,11 +125,15 @@
             for (const item of result.rows) {
                 const row = get('rows').insertRow();
                 cell(row, item.number);
-                cell(row, item.product_id || '—');
-                for (const field of ['price', 'quantity']) {
-                    cell(row, item.before?.[field]);
-                    const after = cell(row, item.after?.[field]);
-                    if (item.before?.[field] !== item.after?.[field]) after.className = 'fw-semibold';
+                cell(row, catalog && !Number(item.product_id) ? ui.new : item.product_id || '—');
+                if (catalog) {
+                    document.getElementById('form-exchange-import').dispatchEvent(new CustomEvent('catalog-comparison', {detail: {row, item}}));
+                } else {
+                    for (const field of ['price', 'quantity']) {
+                        cell(row, item.before?.[field]);
+                        const after = cell(row, item.after?.[field]);
+                        if (item.before?.[field] !== item.after?.[field]) after.className = 'fw-semibold';
+                    }
                 }
                 cell(row, item.reason || '');
             }
@@ -204,7 +217,9 @@
         const rollback = item.type === 'rollback';
         cell(row, item.created);
         cell(row, item.operator);
-        cell(row, (rollback ? ui.textRollback : ui.textApply) + ' · ' + item.format);
+        cell(row, [rollback ? ui.textRollback : ui.textApply, modes[item.mode], item.format].filter(Boolean).join(' · '));
+        cell(row, item.profile || '—');
+        cell(row, item.new_count || 0);
         cell(row, names[item.state]);
         cell(row, item.processed + ' / ' + item.total);
         for (const field of ['applied', 'conflicts', 'excluded', 'seconds', 'expires']) cell(row, item[field]);
@@ -250,7 +265,7 @@
             history('prev').disabled = historyPage <= 1;
             history('next').disabled = historyPage >= data.pages;
             data.rows.forEach(historyRow);
-            if (!data.rows.length) cell(history('rows').insertRow(), ui.textEmpty).colSpan = 11;
+            if (!data.rows.length) cell(history('rows').insertRow(), ui.textEmpty).colSpan = 13;
         } catch (reason) {
             if (sequence !== historyRequest) return;
             history('page').textContent = '—';

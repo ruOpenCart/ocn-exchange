@@ -18,6 +18,9 @@ from urllib.parse import urlencode
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
+CATALOG = '--catalog' in sys.argv
+if CATALOG:
+    sys.argv.remove('--catalog')
 DEMO = '--demo' in sys.argv
 if DEMO:
     sys.argv.remove('--demo')
@@ -118,7 +121,7 @@ if (str_starts_with($_GET['route'] ?? '', 'extension/ocn_exchange/')) {
                     expected += 1  # operation_test.journal_failure deliberately raises one DB error.
                 elif line.strip():
                     raise RuntimeError('Check OpenCart log: ' + re.sub(r'\?.*', '', line[:300]))
-        if not DEMO:
+        if not DEMO and not CATALOG:
             assert expected == 1, 'Expected exactly one injected journal failure'
     finally:
         if server:
@@ -243,8 +246,13 @@ def exercise(base, sql, peaks):
     sql("UPDATE oc_user SET user_group_id=1 WHERE user_id=1")
     assert sql("SELECT value FROM oc_setting WHERE `key`='module_exchange_file_days'") == '7'
     print('Settings and permissions OK', flush=True)
+    from catalog_test import cases
+    if CATALOG:
+        cases(api, sql, peaks, browser, base, token)
+        return
     from export_test import check_export
     check_export(api, sql, browser, base, token, peaks)
+    cases(api, sql, peaks, browser, base, token)
     slider = upload('slider', ROOT.parent / 'slider/dist/ocn_slider.ocmod.zip')
     module('slider', 'install')
     page = bench('both', 'common/dashboard')

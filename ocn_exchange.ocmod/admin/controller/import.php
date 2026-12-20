@@ -9,6 +9,10 @@ class Import extends \Opencart\System\Engine\Controller {
 		$this->handle('upload');
 	}
 
+	public function template(): void {
+		$this->handle('template');
+	}
+
 	public function preview(): void {
 		$this->handle('preview');
 	}
@@ -33,8 +37,11 @@ class Import extends \Opencart\System\Engine\Controller {
 		$this->load->language(self::MODULE);
 		$this->load->language('extension/ocn_exchange/module/import');
 		$this->load->language('extension/ocn_exchange/module/import_check');
+		foreach (['product_exchange', 'category_exchange', 'catalog_exchange', 'change'] as $name) {
+			$this->load->language('extension/ocn_exchange/module/' . $name);
+		}
 		try {
-			$report = $action === 'report';
+			$report = in_array($action, ['report', 'template'], true);
 			if ($this->request->server['REQUEST_METHOD'] !== ($report ? 'GET' : 'POST')
 				|| !$this->user->hasPermission('access', self::ROUTE)
 				|| !$this->user->hasPermission('access', self::MODULE)
@@ -50,6 +57,10 @@ class Import extends \Opencart\System\Engine\Controller {
 			$this->load->model('extension/ocn_exchange/module/import_job');
 			$jobs = $this->model_extension_ocn_exchange_module_import_job;
 			$data = $report ? $this->request->get : $this->request->post;
+			if ($action === 'template') {
+				$jobs->template($data);
+				return;
+			}
 			if ($action === 'upload') {
 				$result = $jobs->upload($this->request->files['file'] ?? [], $data, $settings);
 			} else {

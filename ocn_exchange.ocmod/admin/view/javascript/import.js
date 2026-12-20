@@ -15,6 +15,17 @@
     const apply = get('apply');
     const status = get('status');
     const labels = new Map(Array.from(status.options, option => [option.value, option.text]));
+    const mode = get('mode');
+    const keyField = get('key');
+    const titles = new Map(Array.from(get('select').content.firstElementChild.options, option => [option.value, option.text]));
+    const allowed = {
+        prices: ['product_id', 'sku', 'model', 'price', 'quantity', 'export_id'],
+        products: ['product_id', 'sku', 'model', 'name', 'price', 'quantity', 'status', 'export_id'],
+        categories: ['category_id', 'category_path', 'name', 'parent_id', 'parent_path', 'status']
+    };
+    if (ui.categoryAccess === '1') allowed.products.push('category');
+    let profile;
+    let headers;
     let job;
     let revision;
     let page;
@@ -79,14 +90,41 @@
         }
     }
 
+    function scope() {
+        return {mode: mode.value, language_id: get('language').value, store_id: get('store').value};
+    }
+
+    function format() {
+        return /\.csv$/i.test(get('file').files[0]?.name ?? '') ? 'csv' : 'xlsx';
+    }
+
+    function updateMode() {
+        const categories = mode.value === 'categories';
+        form.querySelectorAll('[data-catalog]').forEach(node => node.hidden = mode.value === 'prices');
+        form.querySelectorAll('[data-mode]').forEach(node => node.hidden = mode.value !== node.dataset.mode);
+        form.querySelectorAll('[data-not-categories]').forEach(node => node.hidden = categories);
+        for (const option of keyField.options) {
+            option.disabled = option.hidden = (option.value === 'category_id') !== categories;
+        }
+        keyField.disabled = categories;
+        keyField.value = categories ? 'category_id' : 'product_id';
+        if (apply) apply.hidden = categories && apply.dataset.categories !== '1';
+    }
+
+    function profileNote(text) {
+        get('profile-warning').textContent = text;
+        get('profile-warning').hidden = !text;
+    }
+
     function resetFile() {
         clearResults();
         job = revision = null;
         error.hidden = get('mapping').hidden = get('preview').hidden = get('sheet-group').hidden = true;
-        const csv = /\.csv$/i.test(get('file').files[0]?.name ?? '');
+        const csv = format() === 'csv';
         form.querySelectorAll('[data-csv]').forEach(group => group.hidden = !csv);
         get('decimal').disabled = !csv;
         if (!csv) get('decimal').value = '.';
+        else if (profile?.format === 'csv') get('decimal').value = profile.decimal;
     }
 
     function mapping() {
@@ -96,7 +134,11 @@
     function validateMapping() {
         clearResults();
         const values = mapping();
-        let valid = values.includes(get('key').value) && (values.includes('price') || values.includes('quantity'));
+        const has = field => values.includes(field);
+        let valid = has(keyField.value) && (has('price') || has('quantity'));
+        if (mode.value === 'products') valid = has(keyField.value) && ['name','price','quantity','category','status'].some(has);
+        if (mode.value === 'categories') valid = has('category_id') || has('category_path') || has('name');
+        get('only-existing').hidden = mode.value !== 'products' || keyField.value !== 'product_id';
         for (const select of fields.querySelectorAll('select')) {
             const duplicate = select.value !== '' && values.indexOf(select.value) !== values.lastIndexOf(select.value);
             const unknown = !select.value && select.dataset.unknown === 'true';
@@ -117,6 +159,22 @@
         get('sheet-group').hidden = data.sheets.length < 2;
         get('header').value = data.header;
         get('total').textContent = data.total;
+        headers = data.columns;
+        let values = data.mapping;
+        let selectedKey = null;
+        profileNote('');
+        if (profile) {
+            const sameFile = profile.format === format() && Number(profile.sheet) === Number(data.sheet) && profile.mode === mode.value;
+            const sameHeaders = headers.length === profile.columns.length && headers.every((title, i) => title === profile.columns[i]);
+            if (sameFile && sameHeaders) {
+                values = profile.mapping;
+                selectedKey = profile.key;
+            } else {
+                values = headers.map(() => '');
+                form.dataset.profileId = '0';
+                profileNote(sameFile ? ui.headers : ui.mismatch);
+            }
+        }
 
         const sample = get('sample');
         sample.tHead.replaceChildren();
@@ -131,7 +189,10 @@
             cell(row, label, 'th');
             const select = get('select').content.firstElementChild.cloneNode(true);
             select.setAttribute('aria-label', label);
-            select.value = data.mapping[index] || '';
+            for (const option of [...select.options]) {
+                if (option.value && !allowed[mode.value].includes(option.value)) option.remove();
+            }
+            select.value = allowed[mode.value].includes(values[index]) ? values[index] : '';
             select.dataset.unknown = String(!select.value);
             cell(row, '').append(select, document.createElement('div'));
         });
@@ -140,7 +201,9 @@
             cell(row, item.number, 'th');
             for (const value of item.cells) cell(row, value);
         }
-        get('key').value = ['product_id', 'sku', 'model'].find(key => data.mapping.includes(key)) || 'product_id';
+        if (mode.value !== 'categories') {
+            keyField.value = selectedKey || ['product_id', 'sku', 'model'].find(key => values.includes(key)) || 'product_id';
+        }
         get('mapping').hidden = get('preview').hidden = false;
         validateMapping();
     }
@@ -150,21 +213,41 @@
         get('mapping').hidden = true;
         if (!job || !get('header').reportValidity()) return;
         run(ui.reading, async () => {
-            showPreview(await post('preview', {job, sheet: get('sheet').value || '0', header: get('header').value}));
+            showPreview(await post('preview', {...scope(), job, sheet: get('sheet').value || '0', header: get('header').value}));
         });
     }
+
+    function comparison(row, item) {
+        const keys = new Set([...Object.keys(item.before || {}), ...Object.keys(item.after || {})]);
+        for (const phase of ['before', 'after']) {
+            const td = cell(row, keys.size ? '' : '—');
+            for (const key of keys) {
+                const line = document.createElement('div');
+                const value = item[phase]?.[key];
+                line.textContent = (titles.get(key) || key) + ' · ' + (value === '' || value == null ? '—' : value);
+                if (phase === 'after' && value !== item.before?.[key]) line.className = 'fw-semibold';
+                td.append(line);
+            }
+        }
+    }
+
+    form.addEventListener('catalog-comparison', event => comparison(event.detail.row, event.detail.item));
 
     function renderRow(item) {
         const row = get('rows').insertRow();
         cell(row, item.number, 'th');
         cell(row, item.key_value);
-        cell(row, item.product_id || '—');
-        for (const key of ['price', 'quantity']) {
-            const before = item.before?.[key];
-            const after = item.after?.[key];
-            cell(row, before);
-            const proposed = cell(row, after);
-            if (item.status === 'changed' && before !== after) proposed.classList.add('table-success', 'fw-semibold');
+        cell(row, item.status === 'new' ? ui.create : item.product_id || '—');
+        if (mode.value === 'prices') {
+            for (const key of ['price', 'quantity']) {
+                const before = item.before?.[key];
+                const after = item.after?.[key];
+                cell(row, before);
+                const proposed = cell(row, after);
+                if (item.status === 'changed' && before !== after) proposed.classList.add('table-success', 'fw-semibold');
+            }
+        } else {
+            comparison(row, item);
         }
         const result = cell(row, labels.get(item.status));
         if (['conflict', 'error'].includes(item.status)) result.classList.add('text-danger');
@@ -189,7 +272,7 @@
         get('external').textContent = data.external;
         get('rows').replaceChildren();
         data.rows.forEach(renderRow);
-        if (!data.rows.length) cell(get('rows').insertRow(), ui.empty).colSpan = 9;
+        if (!data.rows.length) cell(get('rows').insertRow(), ui.empty).colSpan = mode.value === 'prices' ? 9 : 7;
         page = Number(data.page);
         lastStatus = status.value;
         get('page').textContent = page + ' / ' + Math.max(1, data.pages);
@@ -198,7 +281,7 @@
         if (apply) {
             apply.dataset.job = job;
             apply.dataset.revision = revision;
-            apply.disabled = !Number(data.summary.changed) || apply.dataset.confirmed === revision;
+            apply.disabled = !(Number(data.summary.changed) || Number(data.summary.new)) || apply.dataset.confirmed === revision;
             get('recheck').hidden = apply.dataset.confirmed !== revision;
         }
         results.hidden = false;
@@ -219,7 +302,8 @@
         run(ui.uploading, async () => {
             resetFile();
             showPreview(await post('upload', {
-                file: get('file').files[0], encoding: get('encoding').value,
+                ...scope(), file: get('file').files[0], encoding: get('encoding').value,
+                ...(profile?.format === format() ? {sheet: profile.sheet} : {}),
                 delimiter: get('delimiter').value, header: get('header').value
             }));
         });
@@ -228,7 +312,8 @@
     get('check').addEventListener('click', () => run(ui.checking, async () => {
         clearResults();
         let state = await post('start', {
-            job, revision, key: get('key').value, decimal: get('decimal').value, mapping: mapping()
+            ...scope(), job, revision, key: keyField.value, decimal: get('decimal').value, mapping: mapping(),
+            profile_id: form.dataset.profileId || '0'
         });
         job = state.job;
         revision = state.revision;
@@ -245,11 +330,46 @@
 
     for (const id of ['file', 'encoding', 'delimiter']) get(id).addEventListener('change', resetFile);
     for (const id of ['header', 'sheet']) get(id).addEventListener('change', preview);
-    for (const id of ['fields', 'key', 'decimal']) get(id).addEventListener('change', validateMapping);
+    for (const id of ['fields', 'key', 'decimal', 'store', 'language']) get(id).addEventListener('change', validateMapping);
+    mode.addEventListener('change', () => {
+        updateMode();
+        preview();
+    });
+
+    form.addEventListener('profile-read', event => {
+        if (get('mapping').hidden || get('check').disabled) return;
+        event.detail.config = {
+            ...scope(), format: format(), columns: headers, mapping: mapping(), key: keyField.value,
+            encoding: get('encoding').value, delimiter: get('delimiter').value, decimal: get('decimal').value,
+            sheet: get('sheet').value || '0', header: get('header').value
+        };
+    });
+    form.addEventListener('profile-load', event => {
+        const config = event.detail.config;
+        const params = {mode: config.mode, store: config.store_id, language: config.language_id,
+            encoding: config.encoding, delimiter: config.delimiter, decimal: config.decimal};
+        for (const [id, value] of Object.entries(params)) {
+            if (![...get(id).options].some(option => option.value === value)) return;
+        }
+        if (!config.mapping.every(field => !field || allowed[config.mode].includes(field))) return;
+        for (const [id, value] of Object.entries(params)) get(id).value = value;
+        get('header').value = config.header;
+        get('file').value = '';
+        updateMode();
+        resetFile();
+        profileNote(event.detail.name + ' · ' + config.format.toUpperCase() + ' · ' + ui.file);
+        event.detail.loaded = true;
+    });
+    form.addEventListener('profile-selected', event => {
+        profile = event.detail;
+        if (!get('mapping').hidden || !profile) profileNote('');
+        clearResults();
+    });
     get('preview').addEventListener('click', preview);
     status.addEventListener('change', () => changePage(1));
     get('prev').addEventListener('click', () => changePage(page - 1));
     get('next').addEventListener('click', () => changePage(page + 1));
     controls.disabled = false;
+    updateMode();
     resetFile();
 })();

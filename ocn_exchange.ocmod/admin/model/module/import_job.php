@@ -9,7 +9,19 @@ class ImportJob extends \Opencart\System\Engine\Model {
 	private const PAGE = 250;
 	private const STATUSES = ['changed', 'unchanged', 'error', 'conflict', 'skipped'];
 	private const KEYS = ['product_id', 'sku', 'model'];
+	private const FIELDS = [
+		'prices' => ['product_id','sku','model','price','quantity','export_id'],
+		'products' => ['product_id','sku','model','name','price','quantity','export_id','status','category'],
+		'categories' => ['category_id','category_path','name','parent_id','parent_path','status']
+	];
 	private const ALIASES = [
+		'category_id' => ['category id', 'id категории'],
+		'category_path' => ['category path', 'путь категории'],
+		'name' => ['name','название','наименование'],
+		'parent_id' => ['parent id','id родителя'],
+		'parent_path' => ['parent path','путь родителя'],
+		'status' => ['status','статус'],
+		'category' => ['category','категория'],
 		'product_id' => ['id', 'product id', 'id товара', 'код товара'],
 		'sku' => ['sku', 'артикул (sku)', 'артикул'],
 		'model' => ['model', 'модель'],
@@ -34,7 +46,9 @@ class ImportJob extends \Opencart\System\Engine\Model {
 			job CHAR(32) CHARACTER SET ascii NOT NULL, line INT NOT NULL, product_id INT NOT NULL,
 			key_value TEXT NOT NULL, key_hash BINARY(32) NULL, status VARCHAR(12) NOT NULL,
 			reason VARCHAR(64) NOT NULL, warning VARCHAR(64) NOT NULL, comparison TEXT NOT NULL,
-			PRIMARY KEY(job,line), INDEX(job,status,line), INDEX(job,product_id), INDEX(job,key_hash)
+			priority INT NOT NULL DEFAULT 0, model_hash BINARY(32) NULL, sku_hash BINARY(32) NULL,
+			PRIMARY KEY(job,line), INDEX(job,status,line), INDEX(job,product_id), INDEX(job,key_hash),
+			INDEX(job,model_hash), INDEX(job,sku_hash), INDEX(job,priority,line)
 		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
 	}
 
@@ -57,6 +71,34 @@ class ImportJob extends \Opencart\System\Engine\Model {
 
 	private function json(array $value): string {
 		return $this->db->escape(json_encode($value, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+	}
+
+	private function mode(mixed $mode): string {
+		if (!is_string($mode) || !isset(self::FIELDS[$mode])) {
+			throw new \DomainException('catalog_mapping');
+		}
+		if ($mode === 'categories' && !$this->user->hasPermission('access', 'catalog/category')) {
+			throw new \DomainException('error_permission');
+		}
+		return $mode;
+	}
+
+	public function template(array $data): void {
+		$mode = $this->mode($data['mode'] ?? '');
+		$fields = match ($mode) {
+			'products' => ['model','sku','name','price','quantity','category','status'],
+			'categories' => ['category_path','name','parent_id','parent_path','status','category_id'],
+			default => self::FIELDS['prices']
+		};
+		$header = array_map(fn($field) => $this->language->get('column_' . $field), $fields);
+		$format = ($data['format'] ?? '') === 'csv' ? 'csv' : 'xlsx';
+		$mime = $format === 'csv' ? 'text/csv; charset=utf-8' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+		require_once DIR_EXTENSION . 'ocn_exchange/system/library/exchange/bootstrap.php';
+		$writer = $format === 'csv' ? new Csv() : new \Ocn\Exchange\Xlsx();
+		header('Content-Type: ' . $mime);
+		header('Content-Disposition: attachment; filename="template-' . $mode . '.' . $format . '"');
+		header('Cache-Control: private, no-store');
+		$writer->write('php://output', [], [], $header);
 	}
 
 	public function upload(array $file, array $data, array $settings): array {
@@ -112,7 +154,7 @@ class ImportJob extends \Opencart\System\Engine\Model {
 			$this->db->query("INSERT INTO {$p}import SET job='$id', user_id=$owner, revision='', file_hash='$hash',
 				config='" . $this->json($config) . "', phase='preview',
 				file_until=DATE_ADD(UTC_TIMESTAMP(), INTERVAL $files DAY), report_until=DATE_ADD(UTC_TIMESTAMP(), INTERVAL $reports DAY)");
-			$data['sheet'] = $first;
+			$data['sheet'] = $data['sheet'] ?? $first;
 			$preview = $this->preview($id, $config, $data);
 			$this->db->query('COMMIT');
 			return $preview;
@@ -131,6 +173,7 @@ class ImportJob extends \Opencart\System\Engine\Model {
 			throw new \DomainException('error_import_job');
 		}
 		$job['config'] = json_decode($job['config'], true, flags: JSON_THROW_ON_ERROR);
+		$this->mode($job['config']['mode']);
 		return $job;
 	}
 
@@ -190,7 +233,11 @@ class ImportJob extends \Opencart\System\Engine\Model {
 			throw new \DomainException('error_import_header');
 		}
 		$columns = json_decode($head['cells'], true, flags: JSON_THROW_ON_ERROR);
-		$mapping = array_map([$this, 'guess'], $columns);
+		$mode = $this->mode($data['mode'] ?? $config['mode'] ?? 'prices');
+		$mapping = array_map(function($column) use ($mode) {
+			$field = $this->guess($column);
+			return in_array($field, self::FIELDS[$mode], true) ? $field : '';
+		}, $columns);
 		$info = $this->db->query("SELECT COUNT(*) AS total,MAX(width) AS widest FROM $p WHERE $where AND line>$header")->row;
 		$total = (int)$info['total'];
 		$rows = [];
@@ -198,7 +245,7 @@ class ImportJob extends \Opencart\System\Engine\Model {
 			$rows[] = ['number' => (int)$row['line'], 'cells' => json_decode($row['cells'], true, flags: JSON_THROW_ON_ERROR)];
 		}
 		unset($config['key'], $config['decimal']);
-		$config = array_replace($config, compact('sheet', 'header', 'mapping', 'total'), ['widest' => (int)$info['widest']]);
+		$config = array_replace($config, compact('sheet', 'header', 'mapping', 'columns', 'mode', 'total'), ['widest' => (int)$info['widest']]);
 		$revision = $this->resetJob($id, $config, 'preview');
 		return ['job' => $id, 'sheets' => $config['sheets']] + compact('revision', 'sheet', 'header', 'columns', 'mapping', 'rows', 'total');
 	}
@@ -206,28 +253,47 @@ class ImportJob extends \Opencart\System\Engine\Model {
 	private function start(string $id, array $job, array $data): array {
 		$config = $job['config'];
 		$mapping = $data['mapping'] ?? [];
-		$key = $data['key'] ?? '';
+		$mode = $this->mode($data['mode'] ?? $config['mode']);
+		$key = $mode === 'categories' ? 'category_id' : ($data['key'] ?? '');
+		if ($mode !== 'prices') {
+			$store = filter_var($data['store_id'] ?? '', FILTER_VALIDATE_INT);
+			$language = filter_var($data['language_id'] ?? '', FILTER_VALIDATE_INT);
+			if ($store === false || $store < 0 || !$language || $language < 1) {
+				throw new \DomainException('catalog_scope');
+			}
+			$config['store_id'] = $store;
+			$config['language_id'] = $language;
+		}
+		if ($mode === 'categories' && $config['total'] > 2000) {
+			throw new \DomainException('catalog_limit');
+		}
 		$decimal = $config['format'] === 'xlsx' ? '.' : ($data['decimal'] ?? '.');
 		if (!$config['total'] || $config['widest'] > count($config['mapping'])) {
 			throw new \DomainException('error_import_structure');
 		}
 		if (!is_array($mapping) || !array_is_list($mapping) || count($mapping) !== count($config['mapping'])
-			|| !in_array($key, self::KEYS, true) || !in_array($decimal, ['.', ','], true)) {
-			throw new \DomainException('error_import_mapping');
+			|| ($mode !== 'categories' && !in_array($key, self::KEYS, true)) || !in_array($decimal, ['.', ','], true)) {
+			throw new \DomainException('catalog_mapping');
 		}
 		$used = [];
 		foreach ($mapping as $index => $field) {
-			if (!is_string($field) || ($field !== '' && (!isset(self::ALIASES[$field]) || isset($used[$field])))) {
-				throw new \DomainException('error_import_mapping');
+			if (!is_string($field) || ($field !== '' && (!in_array($field, self::FIELDS[$mode], true) || isset($used[$field])))) {
+				throw new \DomainException('catalog_mapping');
 			}
 			if ($field !== '') {
 				$used[$field] = $index;
 			}
 		}
-		if (!isset($used[$key]) || (!isset($used['price']) && !isset($used['quantity']))) {
-			throw new \DomainException('error_import_mapping');
+		if ($mode === 'categories' ? !array_intersect(['category_id','category_path','name'], array_keys($used)) :
+			(!isset($used[$key]) || !array_intersect(['price','quantity','status','name','category'], array_keys($used)))) {
+			throw new \DomainException('catalog_mapping');
 		}
-		$config = array_replace($config, compact('key', 'decimal', 'mapping'));
+		if (isset($used['category']) && !$this->user->hasPermission('access', 'catalog/category')) {
+			throw new \DomainException('error_permission');
+		}
+		$this->load->model('extension/ocn_exchange/module/profile');
+		$profile = $this->model_extension_ocn_exchange_module_profile->label((int)($data['profile_id'] ?? 0), 'import', $config['columns']);
+		$config = array_replace($config, compact('key', 'decimal', 'mapping', 'mode', 'profile'));
 		$revision = $this->resetJob($id, $config, 'checking');
 		return ['job' => $id, 'revision' => $revision, 'total' => $config['total'], 'processed' => 0, 'done' => false];
 	}
@@ -246,7 +312,9 @@ class ImportJob extends \Opencart\System\Engine\Model {
 		$last = max((int)$job['last_line'], (int)$config['header']);
 		$rows = [];
 		$bytes = 0;
-		foreach ($this->db->query("SELECT line,cells FROM {$p}input WHERE job='$id' AND sheet=$sheet AND line>$last ORDER BY line LIMIT " . self::PAGE)->rows as $row) {
+		$mode = $config['mode'];
+		$limit = $mode === 'categories' ? 2000 : self::PAGE;
+		foreach ($this->db->query("SELECT line,cells FROM {$p}input WHERE job='$id' AND sheet=$sheet AND line>$last ORDER BY line LIMIT " . $limit)->rows as $row) {
 			$last = (int)$row['line'];
 			$cells = json_decode($row['cells'], true, flags: JSON_THROW_ON_ERROR);
 			foreach ($config['mapping'] as $i => $field) {
@@ -255,34 +323,65 @@ class ImportJob extends \Opencart\System\Engine\Model {
 				}
 			}
 			$bytes += strlen($row['cells']);
-			if ($bytes > 524288) {
+			if ($mode === 'categories' && $bytes > 2097152) {
+				throw new \DomainException('catalog_limit');
+			}
+			if ($mode !== 'categories' && $bytes > 524288) {
 				break;
 			}
 		}
 		if (!$rows) {
 			throw new \DomainException('error_import_job');
 		}
-		$this->load->model('extension/ocn_exchange/module/import_check');
-		$results = $this->model_extension_ocn_exchange_module_import_check->check($rows, $config['key'], $config['decimal']);
+		$model = ['prices'=>'import_check','categories'=>'category_exchange','products'=>'product_exchange'][$mode];
+		$this->load->model('extension/ocn_exchange/module/' . $model);
+		$results = $mode === 'prices'
+			? $this->model_extension_ocn_exchange_module_import_check->check($rows, $config['key'], $config['decimal'])
+			: $this->{'model_extension_ocn_exchange_module_' . $model}->check($rows, $config);
 		$values = [];
 		foreach ($results as $line => $result) {
-			$key = $rows[$line][$config['key']];
+			$key = $rows[$line][$config['key']] ?? '';
+			if ($mode === 'categories' && $key === '') {
+				$key = $rows[$line]['category_path'] ?? $rows[$line]['name'] ?? '';
+			}
+			$result += ['reason'=>'', 'warning'=>'', 'before'=>[], 'after'=>[], 'product_id'=>0];
 			$hash = trim($key) === '' ? 'NULL' : "UNHEX('" . hash('sha256', $key) . "')";
 			$value = $this->db->escape($key);
 			$product = (int)$result['product_id'];
 			$comparison = ['before' => $result['before'], 'after' => $result['after']];
-			if (isset($result['identity'])) {
+			if ($mode !== 'prices') {
+				$comparison += ['meta' => $result['meta'] ?? [], 'new' => $result['status'] === 'new'];
+			} elseif (isset($result['identity'])) {
 				$comparison += ['identity' => $result['identity'], 'key' => $config['key'], 'key_value' => $result['key_value']];
 			}
 			$json = $this->json($comparison);
-			$values[] = "('$id',$line,$product,'$value',$hash,'{$result['status']}','{$result['reason']}','{$result['warning']}','$json')";
+			$priority = (int)($result['order'] ?? 0);
+			$extra = '';
+			foreach (['model','sku'] as $field) {
+				$code = $result['after'][$field] ?? '';
+				$extra .= $mode === 'products' && $result['status'] === 'new' && $code !== '' ? ",UNHEX('" . hash('sha256', $code) . "')" : ',NULL';
+			}
+			$values[] = "('$id',$line,$product,'$value',$hash,'{$result['status']}','{$result['reason']}','{$result['warning']}','$json',$priority$extra)";
+			if (count($values) >= 100) {
+				$this->db->query("INSERT INTO {$p}result VALUES " . implode(',', $values));
+				$values = [];
+			}
 		}
-		$this->db->query("INSERT INTO {$p}result (job,line,product_id,key_value,key_hash,status,reason,warning,comparison) VALUES " . implode(',', $values));
+		if ($values) {
+			$this->db->query("INSERT INTO {$p}result VALUES " . implode(',', $values));
+		}
 		$processed = (int)$job['processed'] + count($rows);
 		$done = $processed === $config['total'];
 		if ($done) {
 			// The same target may occur in different batches. Flag all occurrences, including the first.
-			foreach (['product_id' => '>0', 'key_hash' => 'IS NOT NULL'] as $field => $condition) {
+			$duplicates = ['product_id' => '>0'];
+			if ($mode !== 'categories') {
+				$duplicates['key_hash'] = 'IS NOT NULL';
+			}
+			if ($mode === 'products') {
+				$duplicates += ['sku_hash'=>'IS NOT NULL','model_hash'=>'IS NOT NULL'];
+			}
+			foreach ($duplicates as $field => $condition) {
 				$this->db->query("UPDATE {$p}result r JOIN
 					(SELECT $field FROM {$p}result WHERE job='$id' AND $field $condition GROUP BY $field HAVING COUNT(*)>1) d
 					ON d.$field=r.$field SET r.status='conflict', r.reason='error_import_duplicate' WHERE r.job='$id'");
@@ -299,7 +398,7 @@ class ImportJob extends \Opencart\System\Engine\Model {
 		foreach ($this->db->query("SELECT line,product_id,key_value,status,reason,warning,comparison FROM $p WHERE $where
 			ORDER BY line LIMIT $offset,$limit")->rows as $item) {
 			$row = json_decode($item['comparison'], true, flags: JSON_THROW_ON_ERROR);
-			unset($row['identity'], $row['key'], $row['key_value']);
+			unset($row['identity'], $row['key'], $row['key_value'], $row['meta']);
 			foreach (['reason', 'warning'] as $field) {
 				$row[$field] = $item[$field] === '' ? '' : $this->language->get($item[$field]);
 			}
@@ -311,11 +410,13 @@ class ImportJob extends \Opencart\System\Engine\Model {
 
 	private function results(string $id, array $job, array $data): array {
 		$status = $data['status'] ?? '';
-		if (!in_array($job['phase'], ['ready', 'submitted'], true) || ($status !== '' && !in_array($status, self::STATUSES, true))) {
+		$mode = $job['config']['mode'];
+		$statuses = $mode === 'prices' ? self::STATUSES : [...self::STATUSES, 'new'];
+		if (!in_array($job['phase'], ['ready', 'submitted'], true) || ($status !== '' && !in_array($status, $statuses, true))) {
 			throw new \DomainException('error_import_job');
 		}
 		$p = DB_PREFIX . 'ocn_exchange_result';
-		$summary = array_fill_keys(self::STATUSES, 0);
+		$summary = array_fill_keys($statuses, 0);
 		$external = 0;
 		foreach ($this->db->query("SELECT status,COUNT(*) AS total,SUM(warning<>'') AS warnings FROM $p WHERE job='$id' GROUP BY status")->rows as $count) {
 			$summary[$count['status']] = (int)$count['total'];
@@ -325,17 +426,19 @@ class ImportJob extends \Opencart\System\Engine\Model {
 		$pages = max(1, (int)ceil($total / 50));
 		$page = max(1, min($pages, (int)($data['page'] ?? 1)));
 		$rows = $this->readRows("job='$id'" . ($status === '' ? '' : " AND status='$status'"), ($page - 1) * 50, 50);
-		return compact('summary', 'external', 'pages', 'page', 'rows');
+		return compact('summary', 'external', 'pages', 'page', 'rows', 'mode');
 	}
 
-	private function reportRows(string $id): \Generator {
+	private function reportRows(string $id, array $fields): \Generator {
 		$last = 0;
 		while ($batch = $this->readRows("job='$id' AND line>$last", 0, self::PAGE)) {
 			foreach ($batch as $row) {
 				$last = $row['number'];
-				yield [(string)$last, $row['key_value'], (string)($row['product_id'] ?: ''),
-					$row['before']['price'] ?? '', $row['after']['price'] ?? '',
-					$row['before']['quantity'] ?? '', $row['after']['quantity'] ?? '',
+				$values = [];
+				foreach ($fields as $field) {
+					array_push($values, (string)($row['before'][$field] ?? ''), (string)($row['after'][$field] ?? ''));
+				}
+				yield [(string)$last, $row['key_value'], (string)($row['product_id'] ?: ''), ...$values,
 					$this->language->get('text_import_' . $row['status']), trim($row['reason'] . ' ' . $row['warning'])];
 			}
 		}
@@ -349,9 +452,15 @@ class ImportJob extends \Opencart\System\Engine\Model {
 			if (!in_array($job['phase'], ['ready', 'submitted'], true) || !hash_equals($job['revision'], $revision)) {
 				throw new \DomainException('error_import_job');
 			}
-			$labels = ['text_import_row', 'text_import_key', 'column_product_id'];
+			$mode = $this->mode($job['config']['mode']);
+			$fields = match ($mode) {
+				'categories' => ['name','category_path','status'],
+				'products' => ['model','sku','name','price','quantity','status','category'],
+				default => ['price','quantity']
+			};
+			$labels = ['text_import_row', 'text_import_key', $mode === 'categories' ? 'column_category_id' : 'column_product_id'];
 			$header = array_map(fn($key) => $this->language->get($key), $labels);
-			foreach (['price', 'quantity'] as $field) {
+			foreach ($fields as $field) {
 				foreach (['before', 'after'] as $phase) {
 					$header[] = $this->language->get('column_' . $field) . ' / ' . $this->language->get('text_import_' . $phase);
 				}
@@ -362,7 +471,7 @@ class ImportJob extends \Opencart\System\Engine\Model {
 			header('Content-Disposition: attachment; filename="check-' . substr($id, 0, 8) . '.csv"');
 			header('Cache-Control: private, no-store');
 			header('X-Content-Type-Options: nosniff');
-			(new Csv())->write('php://output', array_fill(0, count($header), 'text'), $this->reportRows($id), $header);
+			(new Csv())->write('php://output', array_fill(0, count($header), 'text'), $this->reportRows($id, $fields), $header);
 			$this->db->query('COMMIT');
 		} catch (\Throwable $error) {
 			$this->db->query('ROLLBACK');

@@ -7,7 +7,9 @@
     const ui = form.dataset;
     const get = key => form.querySelector('[data-' + key + ']');
     const options = get('options');
-    const columns = get('columns');
+    const entity = form.elements.entity;
+    const lists = {products: get('columns'), categories: get('category-columns').content.firstElementChild};
+    let columns = lists.products;
     const total = get('total');
     const message = get('message');
     const progress = get('progress');
@@ -30,6 +32,10 @@
     function parameters() {
         const data = new FormData(form);
         if (!data.has('subcategories')) data.set('subcategories', '0');
+        if (entity.value === 'categories') {
+            data.set('manufacturer_id', '0');
+            for (const field of ['stock', 'sku', 'model']) data.set(field, '');
+        }
         return data;
     }
 
@@ -76,7 +82,18 @@
         }
     }
 
-    columns.addEventListener('click', event => {
+    function updateEntity() {
+        if (columns !== lists[entity.value]) {
+            columns.replaceWith(lists[entity.value]);
+            columns = lists[entity.value];
+        }
+        for (const kind of ['products', 'categories']) {
+            form.querySelectorAll('[data-' + kind + ']').forEach(item => item.hidden = entity.value !== kind);
+        }
+        updateButtons();
+    }
+
+    options.addEventListener('click', event => {
         const button = event.target.closest('[data-move]');
         if (!button) return;
         const row = button.closest('li');
@@ -96,6 +113,40 @@
         }
     }
 
+    form.addEventListener('profile-read', event => {
+        const data = parameters();
+        const selected = data.getAll('columns[]');
+        data.delete('columns[]');
+        event.detail.config = {...Object.fromEntries(data), columns: selected};
+    });
+
+    form.addEventListener('profile-load', event => {
+        const config = event.detail.config;
+        const inputs = options.querySelectorAll('select, input[name]:not([name="columns[]"])');
+        const list = lists[config.entity];
+        if (!list || !Array.isArray(config.columns)) return;
+        const rows = new Map(Array.from(list.children, row => [row.querySelector('input[name]').value, row]));
+        // Verify the entire selection before replacing any filters.
+        if (!config.columns.includes(config.entity === 'categories' ? 'category_id' : 'product_id') || config.columns.some(key => !rows.has(key))) return;
+        for (const input of inputs) {
+            if (!(input.name in config)) return;
+            if (input.options && !Array.from(input.options).some(option => option.value === String(config[input.name]))) return;
+        }
+        for (const input of inputs) {
+            if (input.type === 'checkbox') input.checked = Number(config[input.name]) === 1;
+            else input.value = config[input.name];
+        }
+        updateEntity();
+        for (const [key, row] of rows) row.querySelector('input[type="checkbox"]').checked = config.columns.includes(key);
+        for (const key of config.columns) columns.append(rows.get(key));
+        for (const [key, row] of rows) if (!config.columns.includes(key)) columns.append(row);
+        invalidateFile();
+        updateButtons();
+        updateFormat();
+        refreshCount();
+        event.detail.loaded = true;
+    });
+
     stop.addEventListener('click', () => {
         cancelling = true;
         stop.disabled = true;
@@ -106,6 +157,7 @@
         event.preventDefault();
         if (options.disabled) return;
         const data = parameters();
+        data.set('profile_id', form.dataset.profileId || '0');
         const template = event.submitter?.hasAttribute('data-template');
         data.set('template', template ? '1' : '0');
         clearTimeout(timer);
@@ -152,9 +204,10 @@
     });
 
     get('filters').addEventListener('input', refreshCount);
+    entity.addEventListener('change', updateEntity);
     form.elements.format.addEventListener('change', updateFormat);
     options.disabled = false;
-    updateButtons();
+    updateEntity();
     updateFormat();
     refreshCount();
 })();

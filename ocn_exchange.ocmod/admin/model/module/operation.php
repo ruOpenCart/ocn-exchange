@@ -11,10 +11,14 @@ class Operation extends \Opencart\System\Engine\Model {
 	private const LOG = DB_PREFIX . 'ocn_exchange_journal';
 
 	public function install(): void {
+		$this->db->query('CREATE TABLE IF NOT EXISTS ' . DB_PREFIX . 'ocn_exchange_mutex (id INT PRIMARY KEY) ENGINE=InnoDB');
+		$this->db->query('INSERT IGNORE INTO ' . DB_PREFIX . 'ocn_exchange_mutex VALUES (1)');
 		$this->db->query('CREATE TABLE IF NOT EXISTS ' . self::OP . " (
 			operation CHAR(32) CHARACTER SET ascii PRIMARY KEY, user_id INT NOT NULL,
 			source_id CHAR(32) CHARACTER SET ascii NOT NULL, kind VARCHAR(10) NOT NULL,
 			state VARCHAR(12) NOT NULL, fingerprint CHAR(64) NOT NULL, proof CHAR(64) NOT NULL,
+			mode VARCHAR(12) NOT NULL DEFAULT 'prices', profile VARCHAR(80) NOT NULL DEFAULT '',
+			new_count INT NOT NULL DEFAULT 0, created_count INT NOT NULL DEFAULT 0,
 			format VARCHAR(8) NOT NULL, created DATETIME NOT NULL, finished DATETIME NULL,
 			expires DATETIME NOT NULL, total INT NOT NULL, excluded INT NOT NULL,
 			processed INT NOT NULL DEFAULT 0, applied INT NOT NULL DEFAULT 0,
@@ -24,12 +28,14 @@ class Operation extends \Opencart\System\Engine\Model {
 		$this->db->query('CREATE TABLE IF NOT EXISTS ' . self::LOG . " (
 			operation CHAR(32) CHARACTER SET ascii NOT NULL, line INT NOT NULL, product_id INT NOT NULL,
 			status VARCHAR(16) NOT NULL, reason VARCHAR(64) NOT NULL, payload TEXT NOT NULL,
+			priority INT NOT NULL DEFAULT 0, is_new TINYINT NOT NULL DEFAULT 0,
 			reverted TINYINT NOT NULL DEFAULT 0, written DATETIME NULL,
-			PRIMARY KEY(operation,line), INDEX(operation,status,line)
+			PRIMARY KEY(operation,line), INDEX(operation,status,priority,line)
 		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
 	}
 
 	public function uninstall(): void {
+		$this->db->query('DROP TABLE IF EXISTS ' . DB_PREFIX . 'ocn_exchange_mutex');
 		$this->db->query('DROP TABLE IF EXISTS ' . self::LOG);
 		$this->db->query('DROP TABLE IF EXISTS ' . self::OP);
 	}
@@ -41,8 +47,20 @@ class Operation extends \Opencart\System\Engine\Model {
 		return $value;
 	}
 
-	private function engine(): void {
+	private function engine(string $mode): void {
 		$tables = [DB_PREFIX . 'product', self::OP, self::LOG, DB_PREFIX . 'ocn_exchange_import', DB_PREFIX . 'ocn_exchange_result'];
+		if ($mode !== 'prices') {
+			$route = $mode === 'categories' ? 'catalog/category' : 'catalog/product';
+			if (!$this->user->hasPermission('access', $route) || !$this->user->hasPermission('modify', $route)) {
+				throw new \DomainException('error_permission');
+			}
+			$extra = $mode === 'categories'
+				? ['category','category_path','category_description','category_to_store','seo_url']
+				: ['product_description','product_code','product_to_store','product_to_category'];
+			foreach ([...$extra, 'ocn_exchange_mutex'] as $table) {
+				$tables[] = DB_PREFIX . $table;
+			}
+		}
 		$names = $this->db->escape(implode(',', $tables));
 		$count = $this->db->query("SELECT COUNT(*) AS n FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()
 			AND FIND_IN_SET(TABLE_NAME,'$names') AND ENGINE='InnoDB'")->row['n'];
@@ -73,7 +91,6 @@ class Operation extends \Opencart\System\Engine\Model {
 		if (!$rights['apply'] && !$rights['rollback']) {
 			throw new \DomainException('error_permission');
 		}
-		$this->engine();
 		if ($action === 'preview') {
 			$this->cleanup();
 		}
@@ -91,6 +108,7 @@ class Operation extends \Opencart\System\Engine\Model {
 			} else {
 				$id = $this->id($data['operation'] ?? '');
 				$row = $this->owned($id, true);
+				$this->engine($row['mode']);
 				if (!$rights[$row['kind']]) {
 					throw new \DomainException('error_permission');
 				}
@@ -119,7 +137,12 @@ class Operation extends \Opencart\System\Engine\Model {
 		if ($changed) {
 			try {
 				$this->cache->delete('product');
-				$this->event->trigger('extension/ocn_exchange/products/after', [$response['operation'], $response['type'], $changed]);
+				$entity = $response['mode'] === 'categories' ? 'categories' : 'products';
+				if ($entity === 'categories') {
+					$this->cache->delete('category');
+					$this->cache->delete('seo_url');
+				}
+				$this->event->trigger("extension/ocn_exchange/$entity/after", [$response['operation'], $response['type'], $changed]);
 			} catch (\Throwable $error) {
 				$this->log->write('OCN Exchange: post-commit callback failed ' . get_class($error));
 			}
@@ -133,7 +156,7 @@ class Operation extends \Opencart\System\Engine\Model {
 			if (!$this->canUndo($parent)) {
 				throw new \DomainException('op_invalid');
 			}
-			return [$parent['fingerprint'], $parent['format']];
+			return [$parent['fingerprint'], $parent['format'], '', $parent['mode'], $parent['profile']];
 		}
 		$owner = (int)$this->user->getId();
 		$job = $this->db->query('SELECT * FROM ' . DB_PREFIX . "ocn_exchange_import
@@ -142,24 +165,42 @@ class Operation extends \Opencart\System\Engine\Model {
 		if (!$job) {
 			throw new \DomainException('op_invalid');
 		}
-		$format = json_decode($job['config'], true, flags: JSON_THROW_ON_ERROR)['format'];
-		return [hash('sha256', $owner . $id . $job['file_hash'] . $job['revision'] . $job['config']), $format, $job['revision']];
+		$config = json_decode($job['config'], true, flags: JSON_THROW_ON_ERROR);
+		return [hash('sha256', $owner . $id . $job['file_hash'] . $job['revision'] . $job['config']), $config['format'], $job['revision'], $config['mode'], $config['profile']];
 	}
 
-	private function candidates(string $id, bool $rollback): \Generator {
+	private function candidates(string $id, bool $rollback, string $mode): \Generator {
 		$last = 0;
 		$sql = $rollback
-			? 'SELECT line,product_id,payload AS comparison FROM ' . self::LOG . " WHERE operation='$id' AND status='applied' AND reverted=0"
-			: 'SELECT line,product_id,comparison,warning FROM ' . DB_PREFIX . "ocn_exchange_result WHERE job='$id' AND status='changed'";
-		while ($batch = $this->db->query($sql . " AND line>$last ORDER BY line LIMIT 500")->rows) {
+			? 'SELECT line,priority,product_id,payload AS comparison FROM ' . self::LOG . " WHERE operation='$id' AND status='applied' AND reverted=0 AND is_new=0"
+			: 'SELECT line,priority,product_id,comparison,warning FROM ' . DB_PREFIX . "ocn_exchange_result WHERE job='$id' AND status IN ('changed','new')";
+		$categories = $mode === 'categories';
+		$order = $rollback ? 'DESC' : 'ASC';
+		while ($batch = $this->db->query($sql . ($categories ? " ORDER BY priority $order,line LIMIT 2000" : " AND line>$last ORDER BY line LIMIT 500"))->rows) {
 			$rows = [];
 			foreach ($batch as $item) {
 				$last = (int)$item['line'];
 				$rows[$last] = json_decode($item['comparison'], true, flags: JSON_THROW_ON_ERROR)
-					+ ['product_id' => (int)$item['product_id'], 'warning' => $item['warning'] ?? ''];
+					+ ['priority' => (int)$item['priority'], 'new' => false, 'product_id' => (int)$item['product_id'], 'warning' => $item['warning'] ?? ''];
 			}
 			yield $rows;
+			if ($categories) {
+				break;
+			}
 		}
+	}
+
+	private function process(string $mode, array $rows, bool $rollback, bool $preview): array {
+		$model = ['products'=>'product_exchange','categories'=>'category_exchange','prices'=>'change'][$mode];
+		if ($mode === 'products' && !$this->user->hasPermission('access', 'catalog/category')) {
+			foreach ($rows as $row) {
+				if ($row['meta']['add']) {
+					throw new \DomainException('error_permission');
+				}
+			}
+		}
+		$this->load->model('extension/ocn_exchange/module/' . $model);
+		return $this->{'model_extension_ocn_exchange_module_' . $model}->apply($rows, $rollback, $preview);
 	}
 
 	private function preview(string $kind, array $data, int $days): array {
@@ -169,7 +210,9 @@ class Operation extends \Opencart\System\Engine\Model {
 		$source = $this->id($data[$rollback ? 'rollback' : 'job'] ?? '');
 		$owner = (int)$this->user->getId();
 		$origin = $this->source($source, $rollback);
-		[$fingerprint, $format] = $origin;
+		[$fingerprint, $format, , $mode, $profile] = $origin;
+		$this->engine($mode);
+		$new_count = 0;
 		if (!$rollback && ($data['revision'] ?? '') !== $origin[2]) {
 			throw new \DomainException('op_invalid');
 		}
@@ -182,11 +225,11 @@ class Operation extends \Opencart\System\Engine\Model {
 		$excluded = $external = $total = 0;
 		if (!$rollback) {
 			$excluded = (int)$this->db->query('SELECT COUNT(*) AS n FROM ' . DB_PREFIX .
-				"ocn_exchange_result WHERE job='$source' AND status NOT IN ('unchanged','changed')")->row['n'];
+				"ocn_exchange_result WHERE job='$source' AND status NOT IN ('unchanged','changed','new')")->row['n'];
 		}
 		$sample = $storeIds = [];
-		foreach ($this->candidates($source, $rollback) as $rows) {
-			$checks = $this->model_extension_ocn_exchange_module_change->apply($rows, $rollback, true);
+		foreach ($this->candidates($source, $rollback, $mode) as $rows) {
+			$checks = $this->process($mode, $rows, $rollback, true);
 			$values = [];
 			foreach ($checks as $line => $check) {
 				$row = $rows[$line];
@@ -194,6 +237,7 @@ class Operation extends \Opencart\System\Engine\Model {
 				$this->refreshUnchanged($row, $check['current']);
 				if ($check['status'] === 'ready') {
 					$total++;
+					$new_count += (int)$row['new'];
 					foreach ($check['stores'] as $store) {
 						$storeIds[$store] = $store;
 					}
@@ -210,9 +254,10 @@ class Operation extends \Opencart\System\Engine\Model {
 				}
 				$payload = $this->db->escape(json_encode($row, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
 				$status = $check['status'] === 'ready' ? 'pending' : 'excluded';
-				$values[] = "('$id',$line,{$row['product_id']},'$status','{$check['reason']}','$payload')";
+				$new = (int)$row['new'];
+				$values[] = "('$id',$line,{$row['product_id']},'$status','{$check['reason']}','$payload',{$row['priority']},$new)";
 			}
-			$this->db->query("INSERT INTO $log (operation,line,product_id,status,reason,payload) VALUES " . implode(',', $values));
+			$this->db->query("INSERT INTO $log (operation,line,product_id,status,reason,payload,priority,is_new) VALUES " . implode(',', $values));
 		}
 		$stores = [];
 		if (isset($storeIds[0])) {
@@ -226,16 +271,17 @@ class Operation extends \Opencart\System\Engine\Model {
 		}
 		$token = $total && (!$excluded || ($data['skip'] ?? '') === '1') ? bin2hex(random_bytes(32)) : '';
 		$proof = $token === '' ? '' : hash('sha256', $token . $fingerprint . $id);
-		$this->db->query("INSERT INTO $op SET operation='$id',user_id=$owner,source_id='$source',kind='$kind',
+		$label = $this->db->escape($profile);
+		$this->db->query("INSERT INTO $op SET mode='$mode',profile='$label',new_count=$new_count, operation='$id',user_id=$owner,source_id='$source',kind='$kind',
 			state='preview',fingerprint='$fingerprint',proof='$proof',format='$format',created=UTC_TIMESTAMP(),
 			expires=DATE_ADD(UTC_TIMESTAMP(),INTERVAL 30 MINUTE),total=$total,excluded=$excluded");
 		$expires = $this->db->query("SELECT DATE_ADD(UTC_TIMESTAMP(),INTERVAL $days DAY) AS until_date")->row['until_date'];
-		return ['operation'=>$id, 'type'=>$kind, 'state'=>'preview', 'rows'=>$sample] + compact('total','excluded','external','stores','token','expires');
+		return ['operation'=>$id, 'type'=>$kind, 'state'=>'preview', 'rows'=>$sample] + compact('mode','profile','new_count','total','excluded','external','stores','token','expires');
 	}
 
 	private function refreshUnchanged(array &$row, array $current): void {
-		foreach (['price','quantity'] as $field) {
-			if ($current && $row['before'][$field] === $row['after'][$field]) {
+		foreach ($current as $field => $value) {
+			if (isset($row['before'][$field], $row['after'][$field]) && $row['before'][$field] === $row['after'][$field]) {
 				$row['before'][$field] = $row['after'][$field] = $current[$field];
 			}
 		}
@@ -274,15 +320,25 @@ class Operation extends \Opencart\System\Engine\Model {
 		$id = $operation['operation'];
 		$rollback = $operation['kind'] === 'rollback';
 		$rows = [];
+		$mode = $operation['mode'];
+		$created = 0;
+		if ($mode !== 'prices') {
+			// Serialise the absent-key check and creation across Exchange operations.
+			$this->db->query('SELECT id FROM ' . DB_PREFIX . 'ocn_exchange_mutex WHERE id=1 FOR UPDATE');
+		}
+		$order = $rollback ? 'DESC' : 'ASC';
 		$page = $this->db->query("SELECT line,payload FROM $log WHERE operation='$id' AND status='pending'
-			ORDER BY line LIMIT " . self::BATCH . ' FOR UPDATE')->rows;
+			ORDER BY priority $order,line LIMIT " . self::BATCH . ' FOR UPDATE')->rows;
 		foreach ($page as $record) {
 			$rows[(int)$record['line']] = json_decode($record['payload'], true, flags: JSON_THROW_ON_ERROR);
+			if ($mode === 'categories' && !$rollback) {
+				$rows[(int)$record['line']]['operation'] = $id;
+			}
 		}
 		if (!$rows) {
 			throw new \DomainException('op_invalid');
 		}
-		$checks = $this->model_extension_ocn_exchange_module_change->apply($rows, $rollback, false);
+		$checks = $this->process($mode, $rows, $rollback, false);
 		$affected = $updates = $completed = [];
 		foreach ($checks as $line => $check) {
 			$row = $rows[$line];
@@ -290,13 +346,17 @@ class Operation extends \Opencart\System\Engine\Model {
 			$row['current'] = $check['current'];
 			if ($check['status'] === 'applied') {
 				$completed[] = $line;
+				if ($row['new']) {
+					$row['product_id'] = (int)$check['product_id'];
+					$created++;
+				}
 				$affected[] = (int)$row['product_id'];
 			}
 			$payload = $this->db->escape(json_encode($row, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
 			$updates[] = "('$id',$line,{$row['product_id']},'{$check['status']}','{$check['reason']}','$payload',UTC_TIMESTAMP())";
 		}
 		$this->db->query("INSERT INTO $log (operation,line,product_id,status,reason,payload,written) VALUES " . implode(',', $updates) .
-			' ON DUPLICATE KEY UPDATE status=VALUES(status),reason=VALUES(reason),payload=VALUES(payload),written=VALUES(written)');
+			' ON DUPLICATE KEY UPDATE product_id=VALUES(product_id),status=VALUES(status),reason=VALUES(reason),payload=VALUES(payload),written=VALUES(written)');
 		$count = count($completed);
 		if ($rollback && $count) {
 			$source = $operation['source_id'];
@@ -310,7 +370,7 @@ class Operation extends \Opencart\System\Engine\Model {
 			}
 		}
 		$processed = (int)$operation['processed'] + count($rows);
-		$this->db->query("UPDATE $op SET processed=$processed,applied=applied+$count WHERE operation='$id'");
+		$this->db->query("UPDATE $op SET processed=$processed,created_count=created_count+$created,applied=applied+$count WHERE operation='$id'");
 		if ($processed === (int)$operation['total']) {
 			$this->transition($operation, 'done');
 		}
@@ -329,7 +389,7 @@ class Operation extends \Opencart\System\Engine\Model {
 
 	private function canUndo(array $row): bool {
 		return $row['kind'] === 'apply' && in_array($row['state'], self::FINISHED, true)
-			&& $row['undo_id'] === '' && (int)$row['applied'] > (int)$row['reversed'];
+			&& $row['undo_id'] === '' && (int)$row['applied'] > (int)$row['reversed'] + (int)$row['created_count'];
 	}
 
 	private function describe(array $row): array {
@@ -340,6 +400,7 @@ class Operation extends \Opencart\System\Engine\Model {
 			'conflicts' => (int)$row['processed'] - (int)$row['applied'], 'excluded' => (int)$row['excluded'],
 			'operator' => (int)$row['user_id'], 'created' => $row['created'], 'expires' => $row['expires'],
 			'seconds' => max(0, $end - strtotime($row['created'] . ' UTC')), 'format' => strtoupper($row['format']),
+			'mode' => $row['mode'], 'profile' => $row['profile'], 'new_count' => (int)$row['created_count'],
 			'can_rollback' => $this->canUndo($row)
 		];
 	}
@@ -356,7 +417,7 @@ class Operation extends \Opencart\System\Engine\Model {
 		return compact('rows', 'page', 'pages');
 	}
 
-	private function reportRows(array $operation): \Generator {
+	private function reportRows(array $operation, array $fields): \Generator {
 		$id = $operation['operation'];
 		$rollback = $operation['kind'] === 'rollback';
 		$last = 0;
@@ -368,8 +429,11 @@ class Operation extends \Opencart\System\Engine\Model {
 				$row = json_decode($record['payload'], true, flags: JSON_THROW_ON_ERROR);
 				$from = $row['current'];
 				$to = $record['status'] === 'applied' ? $row[$rollback ? 'before' : 'after'] : $from;
-				yield [(string)$last, (string)$record['product_id'], $from['price'] ?? '', $to['price'] ?? '',
-					$from['quantity'] ?? '', $to['quantity'] ?? '', $this->language->get('op_' . $record['status']),
+				$values = [];
+				foreach ($fields as $field) {
+					array_push($values, (string)($from[$field] ?? ''), (string)($to[$field] ?? ''));
+				}
+				yield [(string)$last, (string)$record['product_id'], ...$values, $this->language->get('op_' . $record['status']),
 					$record['reason'] ? $this->language->get($record['reason']) : '', $record['written']];
 			}
 		}
@@ -381,8 +445,17 @@ class Operation extends \Opencart\System\Engine\Model {
 			throw new \DomainException('op_invalid');
 		}
 		require_once DIR_EXTENSION . 'ocn_exchange/system/library/exchange/bootstrap.php';
-		$header = [$this->language->get('text_import_row'), $this->language->get('column_product_id')];
-		foreach (['price','quantity'] as $field) {
+		$mode = $row['mode'];
+		if ($mode === 'categories' && !$this->user->hasPermission('access', 'catalog/category')) {
+			throw new \DomainException('error_permission');
+		}
+		$fields = match ($mode) {
+			'categories' => ['name','category_path','status'],
+			'products' => ['model','sku','name','price','quantity','status','category'],
+			default => ['price','quantity']
+		};
+		$header = [$this->language->get('text_import_row'), $this->language->get($mode === 'categories' ? 'column_category_id' : 'column_product_id')];
+		foreach ($fields as $field) {
 			foreach (['before','after'] as $phase) {
 				$header[] = $this->language->get('column_' . $field) . ' / ' . $this->language->get('op_' . $phase);
 			}
@@ -392,6 +465,6 @@ class Operation extends \Opencart\System\Engine\Model {
 		header('Content-Disposition: attachment; filename="' . $row['kind'] . '-' . substr($id, 0, 8) . '.csv"');
 		header('Cache-Control: private, no-store');
 		header('X-Content-Type-Options: nosniff');
-		(new Csv())->write('php://output', array_fill(0, count($header), 'text'), $this->reportRows($row), $header);
+		(new Csv())->write('php://output', array_fill(0, count($header), 'text'), $this->reportRows($row, $fields), $header);
 	}
 }

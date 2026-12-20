@@ -20,7 +20,8 @@ class ExportJob extends \Opencart\System\Engine\Model {
 		$this->db->query("CREATE TABLE IF NOT EXISTS {$p}snapshot (
 			job CHAR(32) CHARACTER SET ascii NOT NULL, product_id INT NOT NULL,
 			price DECIMAL(15,4) NOT NULL, quantity INT NOT NULL, model VARCHAR(64) NOT NULL,
-			sku VARCHAR(255) NOT NULL, PRIMARY KEY(job,product_id),
+			sku VARCHAR(255) NOT NULL, name VARCHAR(255) NOT NULL, status TINYINT NOT NULL,
+			category MEDIUMTEXT NOT NULL, PRIMARY KEY(job,product_id),
 			FOREIGN KEY(job) REFERENCES {$p}export(job) ON DELETE CASCADE
 		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
 		$this->db->query("CREATE TABLE IF NOT EXISTS {$p}part (
@@ -65,6 +66,9 @@ class ExportJob extends \Opencart\System\Engine\Model {
 			throw new \DomainException('error_export_job');
 		}
 		$row['config'] = json_decode($row['config'], true, flags: JSON_THROW_ON_ERROR);
+		if (($row['config']['filters']['entity'] ?? '') === 'categories' && !$this->user->hasPermission('access', 'catalog/category')) {
+			throw new \DomainException('error_permission');
+		}
 		$store = (int)$row['config']['filters']['store_id'];
 		if ($store && !$this->db->query('SELECT store_id FROM ' . DB_PREFIX . 'store WHERE store_id=' . $store)->num_rows) {
 			throw new \DomainException('error_export_job');
@@ -116,15 +120,20 @@ class ExportJob extends \Opencart\System\Engine\Model {
 		$values = $data = [];
 		$seq = (int)$job['processed'];
 		foreach ($rows as $row) {
+			if (isset($row['category_id'])) {
+				$job['last_id'] = (int)$row['category_id'];
+				$data[] = array_map(static fn($key) => $row[$key], array_keys($options['header']));
+				continue;
+			}
 			$job['last_id'] = (int)$row['product_id'];
-			$fields = [$row['price'], $row['quantity'], $row['model'], $row['sku']];
+			$fields = [$row['price'], $row['quantity'], $row['model'], $row['sku'], $row['name'], $row['status'], $row['category']];
 			$escaped = array_map(fn($v) => $this->db->escape($v), $fields);
 			$values[] = "('$id'," . $job['last_id'] . ",'" . implode("','", $escaped) . "')";
 			$row['export_id'] = $id;
 			$data[] = array_map(static fn($key) => $row[$key], array_keys($options['header']));
 		}
 		if ($values) {
-			$this->db->query("INSERT INTO {$p}snapshot (job,product_id,price,quantity,model,sku) VALUES " . implode(',', $values));
+			$this->db->query("INSERT INTO {$p}snapshot (job,product_id,price,quantity,model,sku,name,status,category) VALUES " . implode(',', $values));
 		}
 		$job['processed'] = $seq + count($rows);
 		$job['ready'] = (int)(count($rows) < self::PAGE || $job['last_id'] >= $config['max_id']);
@@ -200,7 +209,7 @@ class ExportJob extends \Opencart\System\Engine\Model {
 			throw new \DomainException('error_export_job');
 		}
 		$format = $job['config']['options']['format'];
-		$name = $job['config']['template'] ? 'template' : 'products';
+		$name = $job['config']['template'] ? 'template' : ($job['config']['filters']['entity'] ?? 'products');
 		$mime = $format === 'csv' ? 'text/csv; charset=utf-8' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 		header('Content-Type: ' . $mime);
 		header('Content-Disposition: attachment; filename="' . $name . '-' . substr($id, 0, 8) . '.' . $format . '"');

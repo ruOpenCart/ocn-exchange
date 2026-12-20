@@ -11,7 +11,7 @@
   </div>
   <div class="container-fluid">
     <div class="nav nav-tabs mb-3" role="tablist" aria-label="{{ heading_title }}">
-      {% for tab in ['export', 'import', 'history', 'settings', 'version'] %}
+      {% for tab in ['export', 'import', 'profiles', 'history', 'settings', 'version'] %}
         <button type="button" class="nav-link{% if loop.first %} active{% endif %}" id="tab-{{ tab }}" data-bs-toggle="tab" data-bs-target="#exchange-{{ tab }}" role="tab" aria-controls="exchange-{{ tab }}" aria-selected="{{ loop.first ? 'true' : 'false' }}">{{ _context['tab_' ~ tab] }}</button>
       {% endfor %}
     </div>
@@ -30,13 +30,17 @@
             <div class="row g-3 mb-3">
               <div class="col-xl-7">
                 <div class="card mb-3" data-filters>
-                  <h2 class="card-header h5 d-flex flex-wrap justify-content-between gap-2">
-                    {{ text_products }}
-                    <span class="badge text-bg-primary">{{ text_matches }} <output data-total>…</output></span>
-                  </h2>
+                  <div class="card-header d-flex flex-wrap align-items-center gap-2">
+                    <label for="exchange-entity">{{ entry_export_entity }}</label>
+                    <select class="form-select form-select-sm w-auto me-auto" id="exchange-entity" name="entity">
+                      <option value="products">{{ text_mode_products }}</option>
+                      {% if can_categories %}<option value="categories">{{ text_mode_categories }}</option>{% endif %}
+                    </select>
+                    <span class="badge text-bg-primary">{{ text_records }} <output data-total>…</output></span>
+                  </div>
                   <div class="card-body row g-3">
                     {% for key, list in {'store': 'stores', 'language': 'languages', 'category': 'categories', 'manufacturer': 'manufacturers'} %}
-                      <div class="col-sm-6">
+                      <div class="col-sm-6"{% if key == 'manufacturer' %} data-products{% endif %}>
                         <label class="form-label" for="exchange-{{ key }}">{{ key in ['store', 'language'] ? _context['entry_' ~ key] : _context['column_' ~ key] }}</label>
                         <select class="form-select" id="exchange-{{ key }}" name="{{ key }}_id">
                           {% if key in ['category', 'manufacturer'] %}<option value="0">{{ text_all }}</option>{% endif %}
@@ -58,20 +62,21 @@
                         <option value="">{{ text_all }}</option><option value="1">{{ text_enabled }}</option><option value="0">{{ text_disabled }}</option>
                       </select>
                     </div>
-                    <div class="col-sm-6">
+                    <div class="col-sm-6" data-products>
                       <label class="form-label" for="exchange-stock">{{ entry_stock }}</label>
                       <select class="form-select" id="exchange-stock" name="stock">
                         <option value="">{{ text_all }}</option><option value="in">{{ text_in }}</option><option value="out">{{ text_out }}</option>
                       </select>
                     </div>
                     {% for key in ['name', 'model', 'sku', 'ids'] %}
-                      <div class="col-sm-6">
-                        <label class="form-label" for="exchange-{{ key }}">{{ key == 'ids' ? entry_ids : _context['column_' ~ key] }}</label>
+                      <div class="col-sm-6"{% if key in ['model','sku'] %} data-products{% endif %}>
+                        <label class="form-label" for="exchange-{{ key }}">{{ key == 'ids' ? text_ids : _context['column_' ~ key] }}</label>
                         <input class="form-control" id="exchange-{{ key }}" type="text" name="{{ key }}"/>
                         {% if key == 'sku' %}<div class="form-text">{{ help_sku }}</div>{% endif %}
                       </div>
                     {% endfor %}
-                    <p class="form-text mb-0">{{ text_export_scope }}</p>
+                    <p class="form-text mb-0" data-products>{{ text_export_scope }}</p>
+                    <p class="form-text mb-0" data-categories hidden>{{ text_category_scope }}</p>
                   </div>
                 </div>
                 <div class="card">
@@ -102,13 +107,15 @@
               <div class="col-xl-5">
                 <div class="card">
                   <h2 class="card-header h5">{{ text_columns }}</h2>
+                  {% for entity, keys in {'products': ['product_id','sku','model','name','price','quantity','status','manufacturer','category','subtract','stock_status_id','date_modified'], 'categories': ['category_id','category_path','name','parent_id','parent_path','status']} %}
+                  {% if entity == 'categories' %}<template data-category-columns>{% endif %}
                   <ul class="list-group list-group-flush" data-columns>
-                    {% for key in ['product_id', 'sku', 'model', 'name', 'price', 'quantity', 'status', 'manufacturer', 'category', 'subtract', 'stock_status_id', 'date_modified'] %}
+                    {% for key in keys %}
                       {% set title = _context['column_' ~ key] %}
                       <li class="list-group-item d-flex align-items-center gap-2 py-1">
-                        {% if key == 'product_id' %}<input type="hidden" name="columns[]" value="product_id"/>{% endif %}
+                        {% if loop.first %}<input type="hidden" name="columns[]" value="{{ key }}"/>{% endif %}
                         <label class="d-flex align-items-center gap-2 me-auto mb-0">
-                          <input type="checkbox" class="form-check-input mt-0"{% if key == 'product_id' %} disabled{% else %} name="columns[]" value="{{ key }}"{% endif %}{% if loop.index <= 6 %} checked{% endif %}/>
+                          <input type="checkbox" class="form-check-input mt-0"{% if loop.first %} disabled{% else %} name="columns[]" value="{{ key }}"{% endif %}{% if loop.index <= 6 %} checked{% endif %}/>
                           {{ title }}
                         </label>
                         {% for direction in ['up', 'down'] %}
@@ -119,13 +126,17 @@
                       </li>
                     {% endfor %}
                   </ul>
-                  <div class="card-footer small">{{ help_columns }}</div>
+                  {% if entity == 'categories' %}</template>{% endif %}
+                  {% endfor %}
+                  <div class="card-footer small" data-products>{{ help_columns }}</div>
+                  <div class="card-footer small" data-categories hidden>{{ text_category_columns }}</div>
                 </div>
               </div>
             </div>
             <div class="d-flex flex-wrap gap-2">
               <button type="submit" class="btn btn-primary"><i class="fa-solid fa-file-export" aria-hidden="true"></i> {{ button_export }}</button>
               <button type="submit" class="btn btn-outline-secondary" data-template>{{ button_template }}</button>
+              {% if can_profiles %}<div class="ms-auto" data-profile-editor="export"></div>{% endif %}
             </div>
           </fieldset>
           <div class="mt-3">
@@ -147,11 +158,48 @@
         <form id="form-exchange-import" method="post" enctype="multipart/form-data" autocomplete="off"
               {% for action in ['upload','preview','start','step','results'] %}data-{{ action }}="{{ import_urls[action] }}" {% endfor %}
               {% for key in ['uploading','reading','checking','choose','unknown','duplicate','empty','row'] %}data-{{ key }}="{{ _context['text_import_' ~ key]|e('html_attr') }}" {% endfor %}
-              data-failure="{{ error_export_request|e('html_attr') }}">
+              data-failure="{{ error_export_request|e('html_attr') }}" data-headers="{{ text_profile_headers|e('html_attr') }}"
+              data-mismatch="{{ text_profile_mismatch|e('html_attr') }}" data-file="{{ text_profile_file|e('html_attr') }}"
+              data-category-access="{{ can_categories ? '1' : '0' }}" data-create="{{ text_import_create }}">
           <fieldset disabled>
             <div class="card mb-3">
               <h2 class="card-header h5">{{ text_import_file }}</h2>
               <div class="card-body">
+                <div class="row g-3 mb-3">
+                  <div class="col-md-4">
+                    <label for="import-mode" class="form-label">{{ entry_import_mode }}</label>
+                    <select class="form-select" name="mode" id="import-mode">
+                      {% for mode in ['prices','products','categories'] %}
+                        {% if (mode == 'categories' and can_categories) or (mode != 'categories' and can_products) %}
+                          <option value="{{ mode }}">{{ _context['text_mode_' ~ mode] }}</option>
+                        {% endif %}
+                      {% endfor %}
+                    </select>
+                  </div>
+                  {% for key, list in {'store':'stores','language':'languages'} %}
+                  <div class="col-md-4" data-catalog hidden>
+                    <label class="form-label" for="import-{{ key }}">{{ key == 'store' ? entry_store : entry_language }}</label>
+                    <select class="form-select" id="import-{{ key }}" name="{{ key }}_id">
+                      {% for option in export_options[list] %}
+                        <option value="{{ option.id }}"{% if (key == 'store' and option.id == 0) or (key == 'language' and option.id == export_options.language_id) %} selected{% endif %}>{{ option.name|e }}</option>
+                      {% endfor %}
+                    </select>
+                  </div>
+                  {% endfor %}
+                </div>
+                {% for mode in ['products','categories'] %}
+                  <div class="mb-2" data-mode="{{ mode }}" hidden>
+                    {{ _context['text_import_' ~ mode] }}
+                    <span class="text-nowrap">{{ button_template }}
+                      {% for format in ['xlsx','csv'] %}<a class="ms-2" href="{{ import_urls.template }}&amp;mode={{ mode }}&amp;format={{ format }}">{{ format|upper }}</a>{% endfor %}
+                    </span>
+                  </div>
+                {% endfor %}
+                <p class="text-warning mb-2" data-catalog hidden>{{ text_import_no_delete }}</p>
+                <div class="mb-2">
+                  <span role="status" id="import-profile-warning" class="text-warning" hidden></span>
+                  <button type="button" class="btn btn-sm btn-link" id="import-detach" hidden>{{ button_profile_detach }}</button>
+                </div>
                 <div class="row g-3 align-items-end">
                   <div class="col-md-6">
                     <label for="import-file" class="form-label">{{ text_file }}</label>
@@ -204,7 +252,7 @@
                     <template id="import-select">
                       <select class="form-select form-select-sm" name="mapping[]">
                         <option value="">{{ text_import_skip }}</option>
-                        {% for key in ['product_id','sku','model','price','quantity','export_id'] %}
+                        {% for key in ['product_id','sku','model','price','quantity','export_id','name','status','category','category_id','category_path','parent_id','parent_path'] %}
                           <option value="{{ key }}">{{ _context['column_' ~ key] }}</option>
                         {% endfor %}
                       </select>
@@ -215,18 +263,25 @@
                     </table>
                   </div>
                   <div class="col-lg-5">
-                    <p>{{ text_import_help }} {{ text_import_snapshot }}</p>
-                    <label for="import-key" class="form-label">{{ entry_import_key }}</label>
+                    <p data-mode="prices">{{ text_import_help }} {{ text_import_snapshot }}</p>
+                    <p data-catalog hidden>{{ text_import_catalog }}</p>
+                    {% if can_categories %}<p class="form-text" data-mode="products" hidden>{{ text_import_category_hint }}</p>{% endif %}
+                    <label for="import-key" class="form-label"><span data-mode="categories" hidden>{{ text_mode_categories }}</span><span data-not-categories>{{ entry_import_key }}</span></label>
                     <select class="form-select mb-3" name="key" id="import-key">
                       {% for key in ['product_id','sku','model'] %}<option value="{{ key }}">{{ _context['column_' ~ key] }}</option>{% endfor %}
+                      <option value="category_id" hidden disabled>{{ text_import_key_auto }}</option>
                     </select>
+                    <p class="form-text" id="import-only-existing" hidden>{{ text_import_only_existing }}</p>
+                    <div data-not-categories>
                     <label for="import-decimal" class="form-label">{{ entry_decimal }}</label>
                     <select class="form-select" id="import-decimal" name="decimal">
                       <option value=".">.</option><option value=",">,</option>
                     </select>
                     <p class="form-text">{{ text_import_decimal }}</p>
-                    <p class="text-warning" id="import-hint" hidden>{{ text_import_choose }}</p>
+                    </div>
+                    <p class="text-warning" id="import-hint" hidden><span data-not-categories>{{ text_import_choose }}</span><span data-mode="categories" hidden>{{ text_import_category_hint_key }}</span></p>
                     <button type="button" class="btn btn-primary" id="import-check">{{ button_import_check }}</button>
+                    {% if can_profiles %}<div class="mt-3" data-profile-editor="import"></div>{% endif %}
                   </div>
                 </div>
               </div>
@@ -237,10 +292,10 @@
             <div class="card mt-3" id="import-results" hidden>
               <h2 class="card-header h5">{{ text_import_summary }}</h2>
               <div class="card-body">
-                {% set results = ['changed','unchanged','error','skipped','conflict'] %}
-                <div class="row row-cols-2 row-cols-lg-5 g-2 mb-3">
+                {% set results = ['new','changed','unchanged','error','skipped','conflict'] %}
+                <div class="row row-cols-2 row-cols-lg-auto g-2 mb-3">
                   {% for key in results %}
-                    <div class="col"><div class="border rounded p-2">{{ _context['text_import_' ~ key] }} <strong class="d-block fs-5" data-summary="{{ key }}"></strong></div></div>
+                    <div class="col flex-grow-1"{% if key == 'new' %} data-catalog hidden{% endif %}><div class="border rounded p-2">{{ _context['text_import_' ~ key] }} <strong class="d-block fs-5" data-summary="{{ key }}"></strong></div></div>
                   {% endfor %}
                 </div>
                 <div class="alert alert-warning" id="import-warning" hidden>{{ text_import_external }} <strong id="import-external"></strong></div>
@@ -248,7 +303,7 @@
                   <label for="import-status">{{ text_import_filter }}</label>
                   <select class="form-select w-auto me-auto" name="status" id="import-status">
                     <option value="">{{ text_all }}</option>
-                    {% for key in results %}<option value="{{ key }}">{{ _context['text_import_' ~ key] }}</option>{% endfor %}
+                    {% for key in results %}<option value="{{ key }}"{% if key == 'new' %} data-catalog hidden{% endif %}>{{ _context['text_import_' ~ key] }}</option>{% endfor %}
                   </select>
                   <a class="btn btn-outline-primary" id="import-report">{{ button_import_report }}</a>
                 </div>
@@ -256,10 +311,11 @@
                   <table class="table table-bordered align-middle">
                     <thead>
                       <tr>
-                        <th scope="col">{{ text_import_row }}</th><th scope="col">{{ text_import_key }}</th><th scope="col">{{ column_product_id }}</th>
+                        <th scope="col">{{ text_import_row }}</th><th scope="col">{{ text_import_key }}</th><th scope="col">{{ text_import_catalog_id }}</th>
+                        <th scope="col" data-catalog hidden>{{ text_import_before }}</th><th scope="col" data-catalog hidden>{{ text_import_after }}</th>
                         {% for field in ['price','quantity'] %}
                           {% for phase in ['before','after'] %}
-                            <th scope="col">{{ _context['column_' ~ field] }}<br/><small>{{ _context['text_import_' ~ phase] }}</small></th>
+                            <th scope="col" data-mode="prices">{{ _context['column_' ~ field] }}<br/><small>{{ _context['text_import_' ~ phase] }}</small></th>
                           {% endfor %}
                         {% endfor %}
                         <th scope="col">{{ column_result }}</th><th scope="col">{{ text_import_reason }}</th>
@@ -276,7 +332,7 @@
                 {% if can_apply %}
                   <hr/>
                   <p class="form-text">{{ text_operation_full }}</p>
-                  <button id="import-apply" type="button" class="btn btn-primary" disabled>{{ button_operation_preview }}</button>
+                  <button id="import-apply" type="button" class="btn btn-primary" data-categories="{{ can_apply_categories ? '1' : '0' }}" disabled>{{ button_operation_preview }}</button>
                   <p id="import-recheck" class="form-text" hidden>{{ text_operation_recheck }}</p>
                 {% endif %}
               </div>
@@ -284,6 +340,42 @@
           </fieldset>
         </form>
         <script src="../extension/ocn_exchange/admin/view/javascript/import.js" defer></script>
+        {% endif %}
+      </section>
+      <section class="tab-pane" id="exchange-profiles" role="tabpanel" aria-labelledby="tab-profiles">
+        {% if not settings.status or not can_profiles %}
+          <div class="alert alert-info">{{ settings.status ? text_profile_denied : text_export_disabled }}</div>
+        {% else %}
+        <template id="profile-editor">
+          <div class="d-flex flex-wrap align-items-center gap-2">
+            <input type="text" class="form-control form-control-sm w-auto" maxlength="80" data-profile-name aria-label="{{ entry_profile_name }}" placeholder="{{ entry_profile_name }}"/>
+            <button type="button" class="btn btn-outline-secondary btn-sm" data-profile-save>{{ button_profile_save }}</button>
+            <button type="button" class="btn btn-outline-primary btn-sm" data-profile-update hidden>{{ button_profile_update }}</button>
+          </div>
+          <div class="form-text" data-profile-message role="status"></div>
+        </template>
+        <div class="card" id="profile-list" data-failure="{{ error_export_request|e('html_attr') }}" data-invalid-name="{{ text_profile_invalid_name }}" data-check="{{ text_profile_import }}"
+             data-export="{{ tab_export }}" data-import="{{ tab_import }}" data-copy-name="{{ text_profile_copy_name }}"
+             {% for action in ['list','save','delete'] %}data-url-{{ action }}="{{ profile_urls[action] }}" {% endfor %}
+             {% for key in ['empty','saved','deleted','copied','confirm','unavailable','busy'] %}data-{{ key }}="{{ _context['text_profile_' ~ key]|e('html_attr') }}" {% endfor %}
+             {% for key in ['load','copy','delete'] %}data-{{ key }}="{{ _context['button_profile_' ~ key]|e('html_attr') }}" {% endfor %}
+             {% for key in ['prices','products','categories'] %}data-{{ key }}="{{ _context['text_mode_' ~ key]|e('html_attr') }}" {% endfor %}>
+          <div class="card-header d-flex justify-content-between align-items-center">
+            <h2 class="h5 mb-0">{{ tab_profiles }}</h2>
+            <button class="btn btn-light" id="profile-refresh" type="button">{{ button_profile_refresh }}</button>
+          </div>
+          <div class="card-body">
+            <p>{{ text_profile_scope }}</p>
+            <div id="profile-message" role="status"></div>
+            <div class="table-responsive">
+              <table class="table table-bordered align-middle">
+                <thead><tr><th scope="col">{{ entry_profile_name }}</th><th scope="col">{{ text_profile_type }}</th><th scope="col">{{ entry_format }}</th><th scope="col">{{ text_operation_actions }}</th></tr></thead>
+                <tbody id="profile-rows"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+        <script src="../extension/ocn_exchange/admin/view/javascript/profiles.js" defer></script>
         {% endif %}
       </section>
       <section class="tab-pane" id="exchange-history" role="tabpanel" aria-labelledby="tab-history">
@@ -305,6 +397,8 @@
                     <th scope="col">{{ text_operation_date }} (UTC)</th>
                     <th scope="col">{{ text_operation_operator }}</th>
                     <th scope="col">{{ text_operation_type }}</th>
+                    <th scope="col">{{ text_profile_name }}</th>
+                    <th scope="col">{{ text_import_new }}</th>
                     <th scope="col">{{ column_status }}</th>
                     <th scope="col">{{ text_processed }}</th>
                     <th scope="col">{{ text_operation_applied }}</th>
@@ -335,7 +429,9 @@
                 data-text-{{ key|replace({'_': '-'}) }}="{{ _context['text_operation_' ~ key]|e('html_attr') }}"
               {% endfor %}
               {% for key in ['apply','restore','rollback','stop','resume'] %}data-button-{{ key }}="{{ _context['button_operation_' ~ key]|e('html_attr') }}" {% endfor %}
-              data-failure="{{ error_export_request|e('html_attr') }}" data-report="{{ button_import_report|e('html_attr') }}">
+              data-failure="{{ error_export_request|e('html_attr') }}" data-report="{{ button_import_report|e('html_attr') }}"
+              data-new="{{ text_import_create }}" data-update="{{ text_import_update }}"
+              {% for mode in ['products','prices','categories'] %}data-mode-{{ mode }}="{{ _context['text_mode_' ~ mode] }}" {% endfor %}>
         <div class="p-3">
           <h2 class="h4" id="operation-title"></h2>
           <div role="alert" class="alert alert-danger" id="operation-error" hidden></div>
@@ -349,17 +445,19 @@
           <div id="operation-plan" hidden>
             <p class="mb-1"><strong>{{ text_operation_stores }}</strong> <span id="operation-stores"></span></p>
             <p>{{ text_operation_expires }} <span id="operation-expires"></span></p>
-            <p class="alert alert-warning">{{ text_operation_shared }} <span id="operation-safe" hidden>{{ text_operation_safe }}</span></p>
+            <p class="alert alert-warning" id="operation-scope"><span id="operation-shared">{{ text_operation_shared }}</span> <span id="operation-safe" hidden>{{ text_operation_safe }}</span></p>
             <p class="alert alert-warning" id="operation-warning" hidden>{{ text_import_external }} <strong id="operation-external"></strong></p>
+            <p class="alert alert-warning" id="operation-create-warning" hidden>{{ text_import_new }} <strong id="operation-new"></strong>. {{ text_import_no_delete }}</p>
             <div class="table-responsive mb-3" style="max-height: 30vh">
               <table class="table table-bordered table-sm mb-0 caption-top">
                 <caption>{{ text_operation_preview }}</caption>
                 <thead class="sticky-top table-light">
                   <tr>
-                    <th scope="col">{{ text_import_row }}</th><th scope="col">{{ column_product_id }}</th>
+                    <th scope="col">{{ text_import_row }}</th><th scope="col">{{ text_import_catalog_id }}</th>
+                    <th scope="col" data-plan-catalog hidden>{{ text_import_before }}</th><th scope="col" data-plan-catalog hidden>{{ text_import_after }}</th>
                     {% for field in ['price','quantity'] %}
                       {% for phase in ['before','after'] %}
-                        <th scope="col">{{ _context['column_' ~ field] }}<br/><small>{{ _context['text_import_' ~ phase] }}</small></th>
+                        <th scope="col" data-plan-prices>{{ _context['column_' ~ field] }}<br/><small>{{ _context['text_import_' ~ phase] }}</small></th>
                       {% endfor %}
                     {% endfor %}
                     <th scope="col">{{ text_import_reason }}</th>

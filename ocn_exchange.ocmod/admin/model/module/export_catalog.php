@@ -74,11 +74,18 @@ class ExportCatalog extends \Opencart\System\Engine\Model {
 	}
 
 	public function countProducts(array $filters): array {
+		if (($filters['entity'] ?? '') === 'categories') {
+			$row = $this->db->query('SELECT COUNT(*) AS total, MAX(c.category_id) AS max_id' . $this->categorySelection($filters))->row;
+			return ['total' => (int)$row['total'], 'max_id' => (int)$row['max_id']];
+		}
 		$row = $this->db->query('SELECT COUNT(*) AS total, MAX(p.product_id) AS max_id' . $this->selection($filters))->row;
 		return ['total' => (int)$row['total'], 'max_id' => (int)$row['max_id']];
 	}
 
 	public function products(array $filters, int $after, int $max, int $limit): array {
+		if (($filters['entity'] ?? '') === 'categories') {
+			return $this->categories($filters, $after, $max, $limit);
+		}
 		$sql = 'SELECT p.product_id, p.model, pd.name, p.price, p.quantity, p.status, m.name AS manufacturer,'
 			. ' p.subtract, p.stock_status_id, p.date_modified' . $this->selection($filters)
 			. ' AND p.product_id > ' . $after . ' AND p.product_id <= ' . $max
@@ -120,5 +127,53 @@ class ExportCatalog extends \Opencart\System\Engine\Model {
 			$result[] = array_map('strval', $row);
 		}
 		return $result;
+	}
+
+	private function categorySelection(array $filters): string {
+		$p = DB_PREFIX;
+		$sql = " FROM {$p}category c JOIN {$p}category_to_store cs ON cs.category_id=c.category_id
+			JOIN {$p}category_description cd ON cd.category_id=c.category_id WHERE cs.store_id=" . (int)$filters['store_id'] .
+			' AND cd.language_id=' . (int)$filters['language_id'];
+		if ($filters['category_id']) {
+			$id = (int)$filters['category_id'];
+			$sql .= $filters['subcategories']
+				? " AND c.category_id IN (SELECT category_id FROM {$p}category_path WHERE path_id=$id)"
+				: " AND c.category_id=$id";
+		}
+		if ($filters['ids']) {
+			$sql .= ' AND c.category_id IN (' . implode(',', array_map('intval', $filters['ids'])) . ')';
+		}
+		if ($filters['status'] !== '') {
+			$sql .= ' AND c.status=' . (int)$filters['status'];
+		}
+		if ($filters['name'] !== '') {
+			$sql .= " AND LOCATE('" . $this->db->escape($filters['name']) . "',cd.name)>0";
+		}
+		return $sql;
+	}
+
+	private function categories(array $filters, int $after, int $max, int $limit): array {
+		$p = DB_PREFIX;
+		$rows = $this->db->query('SELECT c.category_id, c.parent_id, c.status, cd.name' . $this->categorySelection($filters)
+			. " AND c.category_id>$after AND c.category_id<=$max ORDER BY c.category_id LIMIT $limit")->rows;
+		if (!$rows) {
+			return [];
+		}
+		$ids = implode(',', array_map('intval', array_column($rows, 'category_id')));
+		$paths = [];
+		foreach ($this->db->query("SELECT cp.category_id,cd.name FROM {$p}category_path cp JOIN {$p}category_description cd
+			ON cd.category_id=cp.path_id WHERE cp.category_id IN ($ids) AND cd.language_id=" . (int)$filters['language_id']
+			. ' ORDER BY cp.category_id,cp.level')->rows as $part) {
+			$paths[$part['category_id']][] = $this->text($part['name']);
+		}
+		foreach ($rows as &$row) {
+			$row = array_map('strval', $row);
+			$row['name'] = $this->text($row['name']);
+			$path = $paths[$row['category_id']] ?? [$row['name']];
+			$row['category_path'] = implode(' > ', $path);
+			array_pop($path);
+			$row['parent_path'] = implode(' > ', $path);
+		}
+		return $rows;
 	}
 }

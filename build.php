@@ -32,8 +32,13 @@ $files[] = 'admin/controller/operation.php';
 $files[] = 'admin/model/module/operation.php';
 $files[] = 'admin/model/module/change.php';
 $files[] = 'admin/view/javascript/operations.js';
+$files[] = 'admin/view/javascript/profiles.js';
+$files[] = 'admin/controller/profile.php';
+foreach (['product_exchange', 'category_exchange', 'profile'] as $model) {
+	$files[] = "admin/model/module/$model.php";
+}
 foreach (['ru-ru', 'en-gb'] as $language) {
-	foreach (['import', 'import_check', 'operation', 'change'] as $name) {
+	foreach (['import', 'import_check', 'operation', 'change', 'product_exchange', 'category_exchange', 'catalog_exchange'] as $name) {
 		$files[] = "admin/language/$language/module/$name.php";
 	}
 }
