@@ -44,6 +44,13 @@ class Exchange extends \Opencart\System\Engine\Controller {
 		$this->load->model(self::ROUTE);
 		$model = $this->model_extension_ocn_exchange_module_exchange;
 		$data['settings'] = $model->settings();
+		$import = 'extension/ocn_exchange/import';
+		$data['can_import'] = $this->user->hasPermission('access', $import) && $this->user->hasPermission('access', 'catalog/product');
+		if ($data['can_import'] && $data['settings']['status']) {
+			foreach (['upload', 'preview', 'start', 'step', 'results', 'report'] as $action) {
+				$data['import_urls'][$action] = $this->url->link($import . '.' . $action, $token);
+			}
+		}
 		$export = 'extension/ocn_exchange/export';
 		$data['can_export'] = $this->user->hasPermission('access', $export) && $this->user->hasPermission('access', 'catalog/product');
 		if ($data['can_export'] && $data['settings']['status']) {

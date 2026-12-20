@@ -11,7 +11,7 @@
   </div>
   <div class="container-fluid">
     <div class="nav nav-tabs mb-3" role="tablist" aria-label="{{ heading_title }}">
-      {% for tab in ['export', 'settings', 'version'] %}
+      {% for tab in ['export', 'import', 'settings', 'version'] %}
         <button type="button" class="nav-link{% if loop.first %} active{% endif %}" id="tab-{{ tab }}" data-bs-toggle="tab" data-bs-target="#exchange-{{ tab }}" role="tab" aria-controls="exchange-{{ tab }}" aria-selected="{{ loop.first ? 'true' : 'false' }}">{{ _context['tab_' ~ tab] }}</button>
       {% endfor %}
     </div>
@@ -137,6 +137,147 @@
           </div>
         </form>
         <script src="../extension/ocn_exchange/admin/view/javascript/exchange.js" defer></script>
+        {% endif %}
+      </section>
+      <section class="tab-pane" id="exchange-import" role="tabpanel" aria-labelledby="tab-import">
+        {% if not settings.status or not can_import %}
+          <div class="alert alert-info">{{ settings.status ? text_import_denied : text_export_disabled }}</div>
+        {% else %}
+        <p class="alert alert-info">{{ text_import_scope }}</p>
+        <form id="form-exchange-import" method="post" enctype="multipart/form-data" autocomplete="off"
+              {% for action in ['upload','preview','start','step','results'] %}data-{{ action }}="{{ import_urls[action] }}" {% endfor %}
+              {% for key in ['uploading','reading','checking','choose','unknown','duplicate','empty','row'] %}data-{{ key }}="{{ _context['text_import_' ~ key]|e('html_attr') }}" {% endfor %}
+              data-failure="{{ error_export_request|e('html_attr') }}">
+          <fieldset disabled>
+            <div class="card mb-3">
+              <h2 class="card-header h5">{{ text_import_file }}</h2>
+              <div class="card-body">
+                <div class="row g-3 align-items-end">
+                  <div class="col-md-6">
+                    <label for="import-file" class="form-label">{{ text_file }}</label>
+                    <input class="form-control" type="file" name="file" id="import-file" accept=".xlsx,.csv" required aria-describedby="import-limits"/>
+                  </div>
+                  <div class="col-md-3" data-csv hidden>
+                    <label for="import-encoding" class="form-label">{{ entry_import_encoding }}</label>
+                    <select class="form-select" id="import-encoding" name="encoding">
+                      <option>UTF-8</option><option>Windows-1251</option>
+                    </select>
+                  </div>
+                  <div class="col-md-3" data-csv hidden>
+                    <label for="import-delimiter" class="form-label">{{ entry_delimiter }}</label>
+                    <select class="form-select" id="import-delimiter" name="delimiter">
+                      <option value=";">;</option><option value=",">,</option><option value="tab">{{ text_tab_char }}</option>
+                    </select>
+                  </div>
+                </div>
+                <p id="import-limits" class="form-text">{{ text_import_limits }}</p>
+                <div class="row g-3 align-items-end">
+                  <div class="col-sm-4 col-lg-3" id="import-sheet-group" hidden>
+                    <label for="import-sheet" class="form-label">{{ entry_import_sheet }}</label>
+                    <select class="form-select" id="import-sheet" name="sheet"></select>
+                  </div>
+                  <div class="col-sm-4 col-lg-3">
+                    <label for="import-header" class="form-label">{{ entry_import_header }}</label>
+                    <input type="number" min="1" required class="form-control" id="import-header" name="header" value="1"/>
+                  </div>
+                  <div class="col-auto">
+                    <button type="submit" class="btn btn-primary" id="import-upload">{{ button_import_upload }}</button>
+                    <button type="button" class="btn btn-outline-primary" id="import-preview" hidden>{{ button_import_preview }}</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="card mb-3" id="import-mapping" hidden>
+              <h2 class="card-header h5">{{ text_import_mapping }}</h2>
+              <div class="card-body">
+                <div class="d-flex flex-wrap justify-content-between gap-2">
+                  <h3 class="h6">{{ text_import_preview }}</h3>
+                  <span>{{ text_import_total }} <strong id="import-total"></strong></span>
+                </div>
+                <div class="table-responsive mb-3" style="max-height: 22rem">
+                  <table class="table table-sm table-striped table-bordered mb-0" id="import-sample">
+                    <thead class="sticky-top table-light"></thead><tbody></tbody>
+                  </table>
+                </div>
+                <div class="row g-3">
+                  <div class="col-lg-7">
+                    <template id="import-select">
+                      <select class="form-select form-select-sm" name="mapping[]">
+                        <option value="">{{ text_import_skip }}</option>
+                        {% for key in ['product_id','sku','model','price','quantity','export_id'] %}
+                          <option value="{{ key }}">{{ _context['column_' ~ key] }}</option>
+                        {% endfor %}
+                      </select>
+                    </template>
+                    <table class="table table-sm align-middle">
+                      <thead><tr><th scope="col">{{ text_import_source }}</th><th scope="col" class="w-50">{{ text_import_field }}</th></tr></thead>
+                      <tbody id="import-fields"></tbody>
+                    </table>
+                  </div>
+                  <div class="col-lg-5">
+                    <p>{{ text_import_help }} {{ text_import_snapshot }}</p>
+                    <label for="import-key" class="form-label">{{ entry_import_key }}</label>
+                    <select class="form-select mb-3" name="key" id="import-key">
+                      {% for key in ['product_id','sku','model'] %}<option value="{{ key }}">{{ _context['column_' ~ key] }}</option>{% endfor %}
+                    </select>
+                    <label for="import-decimal" class="form-label">{{ entry_decimal }}</label>
+                    <select class="form-select" id="import-decimal" name="decimal">
+                      <option value=".">.</option><option value=",">,</option>
+                    </select>
+                    <p class="form-text">{{ text_import_decimal }}</p>
+                    <p class="text-warning" id="import-hint" hidden>{{ text_import_choose }}</p>
+                    <button type="button" class="btn btn-primary" id="import-check">{{ button_import_check }}</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div role="status" id="import-message"></div>
+            <progress class="w-100" id="import-progress" hidden></progress>
+            <div role="alert" class="alert alert-danger" id="import-error" hidden></div>
+            <div class="card mt-3" id="import-results" hidden>
+              <h2 class="card-header h5">{{ text_import_summary }}</h2>
+              <div class="card-body">
+                {% set results = ['changed','unchanged','error','skipped','conflict'] %}
+                <div class="row row-cols-2 row-cols-lg-5 g-2 mb-3">
+                  {% for key in results %}
+                    <div class="col"><div class="border rounded p-2">{{ _context['text_import_' ~ key] }} <strong class="d-block fs-5" data-summary="{{ key }}"></strong></div></div>
+                  {% endfor %}
+                </div>
+                <div class="alert alert-warning" id="import-warning" hidden>{{ text_import_external }} <strong id="import-external"></strong></div>
+                <div class="d-flex flex-wrap gap-2 mb-3 align-items-center">
+                  <label for="import-status">{{ text_import_filter }}</label>
+                  <select class="form-select w-auto me-auto" name="status" id="import-status">
+                    <option value="">{{ text_all }}</option>
+                    {% for key in results %}<option value="{{ key }}">{{ _context['text_import_' ~ key] }}</option>{% endfor %}
+                  </select>
+                  <a class="btn btn-outline-primary" id="import-report">{{ button_import_report }}</a>
+                </div>
+                <div class="table-responsive">
+                  <table class="table table-bordered align-middle">
+                    <thead>
+                      <tr>
+                        <th scope="col">{{ text_import_row }}</th><th scope="col">{{ text_import_key }}</th><th scope="col">{{ column_product_id }}</th>
+                        {% for field in ['price','quantity'] %}
+                          {% for phase in ['before','after'] %}
+                            <th scope="col">{{ _context['column_' ~ field] }}<br/><small>{{ _context['text_import_' ~ phase] }}</small></th>
+                          {% endfor %}
+                        {% endfor %}
+                        <th scope="col">{{ column_result }}</th><th scope="col">{{ text_import_reason }}</th>
+                      </tr>
+                    </thead>
+                    <tbody id="import-rows"></tbody>
+                  </table>
+                </div>
+                <div class="d-flex flex-wrap gap-2 align-items-center justify-content-end">
+                  <button id="import-prev" type="button" class="btn btn-light">{{ button_import_prev }}</button>
+                  <span>{{ text_import_page }} <output id="import-page"></output></span>
+                  <button id="import-next" type="button" class="btn btn-light">{{ button_import_next }}</button>
+                </div>
+              </div>
+            </div>
+          </fieldset>
+        </form>
+        <script src="../extension/ocn_exchange/admin/view/javascript/import.js" defer></script>
         {% endif %}
       </section>
       <section class="tab-pane" id="exchange-settings" role="tabpanel" aria-labelledby="tab-settings">

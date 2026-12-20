@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "4e5d13a7c58eb1b42ebb0524f33b3305",
+    "content-hash": "e6c13cf920bcb6f555002a27ab9a3f09",
     "packages": [
         {
             "name": "shuchkin/simplexlsx",
@@ -123,7 +123,8 @@
     "platform": {
         "php": ">=8.1",
         "ext-zip": "*",
-        "ext-iconv": "*"
+        "ext-iconv": "*",
+        "ext-xmlreader": "*"
     },
     "platform-dev": {},
     "platform-overrides": {

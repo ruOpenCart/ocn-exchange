@@ -24,13 +24,22 @@ $files[] = 'admin/controller/export.php';
 $files[] = 'admin/model/module/export_catalog.php';
 $files[] = 'admin/model/module/export_job.php';
 $files[] = 'admin/view/javascript/exchange.js';
+$files[] = 'admin/controller/import.php';
+$files[] = 'admin/model/module/import_job.php';
+$files[] = 'admin/model/module/import_check.php';
+$files[] = 'admin/view/javascript/import.js';
+foreach (['ru-ru', 'en-gb'] as $language) {
+	foreach (['import', 'import_check'] as $name) {
+		$files[] = "admin/language/$language/module/$name.php";
+	}
+}
 foreach ($kit['files'] as $name => $hash) {
 	if (hash('sha256', str_replace("\r\n", "\n", file_get_contents($root . $name))) !== $hash) {
 		throw new RuntimeException("Kit mismatch: $name");
 	}
 	$files[] = $name;
 }
-foreach (['bootstrap', 'csv', 'xlsx'] as $file) {
+foreach (['bootstrap', 'csv', 'xlsx', 'import_reader'] as $file) {
 	$files[] = "system/library/exchange/$file.php";
 }
 foreach ([$dist, $root . $deps] as $directory) {

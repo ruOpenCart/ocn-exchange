@@ -101,7 +101,7 @@ def test(tmp):
         print('Clean install', sql('SELECT VERSION()'), 'PHP', run(PHP + ['-r', 'echo PHP_VERSION;']), flush=True)
         monitor = tmp / 'peak.php'
         monitor.write_text("""<?php
-if (str_starts_with($_GET['route'] ?? '', 'extension/ocn_exchange/export.')) {
+if (str_starts_with($_GET['route'] ?? '', 'extension/ocn_exchange/')) {
     register_shutdown_function(static function () {
         file_put_contents(__DIR__.'/peak.log', memory_get_peak_usage(true).PHP_EOL, FILE_APPEND);
     });
@@ -134,11 +134,14 @@ def exercise(base, sql, peaks):
     def request(route, data=None):
         url = base + route + token
         headers = {}
-        if isinstance(data, Path):
+        if isinstance(data, (Path, tuple)):
             boundary = secrets.token_hex()
             headers['Content-Type'] = 'multipart/form-data; boundary=' + boundary
-            data = (f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{data.name}"\r\n'
-                    'Content-Type: application/zip\r\n\r\n').encode() + data.read_bytes() + f'\r\n--{boundary}--\r\n'.encode()
+            name, content, options = (data.name, data.read_bytes(), {}) if isinstance(data, Path) else data
+            params = ''.join(f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'
+                             for k, v in options.items())
+            data = (params + f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{name}"\r\n'
+                    'Content-Type: application/octet-stream\r\n\r\n').encode() + content + f'\r\n--{boundary}--\r\n'.encode()
         elif data is not None:
             data = urlencode(data, doseq=True).encode()
         with browser.open(http.Request(url, data, headers), timeout=20) as reply:
@@ -229,6 +232,7 @@ def exercise(base, sql, peaks):
     assert 'form-exchange-export' not in request(ROUTE)
     sql("UPDATE oc_user_group SET permission='" + json.dumps(dict(access=[ROUTE, 'extension/ocn_exchange/export'], modify=[])) + "' WHERE user_group_id=99")
     api('extension/ocn_exchange/export.count', dict(language_id=1), True)
+    assert 'form-exchange-import' not in request(ROUTE)
     api(ROUTE + '.save', dict(settings, file_days=9), True)
     sql("UPDATE oc_user SET user_group_id=1 WHERE user_id=1")
     assert sql("SELECT value FROM oc_setting WHERE `key`='module_exchange_file_days'") == '7'

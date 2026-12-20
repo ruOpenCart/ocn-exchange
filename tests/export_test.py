@@ -59,6 +59,9 @@ def check_export(api, sql, browser, base, token, peaks, russian=False):
             rows = list(csv.reader(io.StringIO(data.decode('utf-8-sig')), delimiter=';'))
         assert len(rows) == total + 1
         assert all(row[-1] == job for row in rows[1:])
+        if total >= 1000:
+            from import_test import roundtrip
+            roundtrip(api, sql, peaks, config, total, data)
         return job, rows
 
     for fmt in ['xlsx', 'csv']:
@@ -117,6 +120,8 @@ def check_export(api, sql, browser, base, token, peaks, russian=False):
     assert [int(r[0]) for r in rows[1:]] == list(range(100001, 110001))
     sql('UPDATE oc_product SET quantity=6 WHERE product_id=100002')
     assert sql("SELECT price,quantity FROM oc_ocn_exchange_snapshot WHERE product_id=100002 AND job='" + job + "'") == '123.4501\t7'
+    from import_test import cases
+    cases(api, sql, browser, base, token, job)
     for table in ['product_description', 'product_to_store', 'product_to_category', 'product_code', 'product']:
         sql('DELETE FROM oc_' + table + ' WHERE product_id BETWEEN 100001 AND 110000')
     print('Filters, limits, ownership, cancellation, expiry and snapshots OK', flush=True)
