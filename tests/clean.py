@@ -1,5 +1,6 @@
 """Windows integration test. Run from the package directory with a local MariaDB bin path."""
 import html
+from getpass import getpass
 from http.cookiejar import CookieJar
 import json
 from pathlib import Path
@@ -17,6 +18,9 @@ from urllib.parse import urlencode
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
+DEMO = '--demo' in sys.argv
+if DEMO:
+    sys.argv.remove('--demo')
 BIN = Path(sys.argv[1]).resolve()
 PHP = ['php', '-d', 'extension=zip', '-d', 'memory_limit=128M']
 if len(sys.argv) > 2:
@@ -27,6 +31,10 @@ if len(sys.argv) > 2:
             PHP.extend(['-d', 'extension=' + ext])
 ROUTE = 'extension/ocn_exchange/module/exchange'
 SECRET = secrets.token_hex(9)
+if DEMO:
+    SECRET = getpass('Temporary password for tester (8-20 letters and digits): ')
+    if not re.fullmatch('[A-Za-z0-9]{8,20}', SECRET):
+        raise ValueError('Use 8-20 ASCII letters or digits')
 DBKEY = secrets.token_hex(14)
 
 
@@ -79,9 +87,10 @@ def test(tmp):
             raise RuntimeError('Cannot verify isolated datadir')
         sql('CREATE DATABASE exchange_lab CHARACTER SET utf8mb4')
         client.append('exchange_lab')
-        addr = '127.0.0.1:4141'
+        http_port = 4140 if DEMO else 4141
+        addr = '127.0.0.1:' + str(http_port)
         with socket.socket() as probe:
-            probe.bind(('127.0.0.1', 4141))
+            probe.bind(('127.0.0.1', http_port))
         base = 'http://' + addr + '/'
         result = run(PHP + ['cli_install.php', 'install', '--username', 'tester', '--password', SECRET,
                             '--email', 'test@example.invalid', '--http_server', base, '--db_hostname', '127.0.0.1',
@@ -177,6 +186,17 @@ def exercise(base, sql, peaks):
         queries = int(sql("SHOW GLOBAL STATUS LIKE 'Questions'").split()[-1]) - before - 1
         print(label, 'median %.1f ms p95 %.1f ms SQL %.1f' % (median(samples), sorted(samples)[18], queries / 20), flush=True)
         return page
+
+    if DEMO:
+        upload('exchange', ROOT / 'dist/ocn_exchange.ocmod.zip')
+        module('exchange', 'install')
+        upload('language_russian', ROOT.parent / 'language/dist/ocn_language_russian.ocmod.zip')
+        assert api('extension/language.install&extension=ocn_language_russian&code=russian')['success']
+        sql("UPDATE oc_setting SET value='ru-ru' WHERE `key`='config_language_admin'")
+        assert api(ROUTE + '.save', dict(status=1, file_days=1, report_days=30, snapshot_days=14))['success']
+        print('http://127.0.0.1:4140/admin/ (tester)', flush=True)
+        input('Press Enter to stop and remove the temporary shop. ')
+        return
 
     bench('core', 'common/dashboard')
     ident = upload('exchange', ROOT / 'dist/ocn_exchange.ocmod.zip')
