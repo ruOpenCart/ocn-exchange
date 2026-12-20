@@ -38,6 +38,19 @@ class Exchange extends \Opencart\System\Engine\Controller {
 
 		$data['can_modify'] = $this->user->hasPermission('modify', self::ROUTE);
 		if ($data['can_modify']) {
+			// Kit updates extension_install.version only after the package schema is ready.
+			try {
+				$this->load->model('extension/ocn_exchange/module/upgrade');
+				$this->model_extension_ocn_exchange_module_upgrade->run();
+			} catch (\Throwable $error) {
+				$this->log->write('OCN Exchange upgrade failed: ' . get_class($error) . ' ' . basename($error->getFile()) . ':' . $error->getLine());
+				$data['upgrade_error'] = $this->language->get('error_upgrade');
+				$data['header'] = $this->load->controller('common/header');
+				$data['column_left'] = $this->load->controller('common/column_left');
+				$data['footer'] = $this->load->controller('common/footer');
+				$this->response->setOutput($this->load->view(self::ROUTE, $data));
+				return;
+			}
 			$this->load->model('extension/ocn_exchange/kit/setup');
 			$this->model_extension_ocn_exchange_kit_setup->ensure();
 		}

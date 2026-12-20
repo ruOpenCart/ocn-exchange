@@ -15,7 +15,7 @@ from operation_test import OP, complete, confirm, rollback
 def cases(api, sql, peaks, browser, base, token):
     total = int(os.environ.get('OCN_COUNT', '10000'))
     assert 1 <= total <= 100000
-    language = int(sql("SELECT language_id FROM oc_language WHERE code='en-gb'"))
+    language = int(sql("SELECT language_id FROM oc_language WHERE code=(SELECT value FROM oc_setting WHERE store_id=0 AND `key`='config_language_catalog')"))
     root = 'OCNX root'
     branch = root + ' > OCNX branch'
     path = branch + ' > OCNX leaf'

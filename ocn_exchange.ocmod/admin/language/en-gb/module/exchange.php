@@ -1,4 +1,5 @@
 <?php
+$_['error_upgrade'] = 'Exchange could not upgrade its tables. Pause transfers, check the log and database permissions, then reopen this page. Keep the module installed to preserve history.';
 $_['error_export_options'] = 'Check filters and columns. Product ID is required.';
 $_['error_export_ids'] = 'Enter positive IDs separated by commas.';
 $_['error_empty_export'] = 'No simple products match these filters.';

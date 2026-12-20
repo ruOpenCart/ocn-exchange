@@ -18,6 +18,10 @@ from urllib.parse import urlencode
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
+PLATFORM = next((p.split('=', 1)[1] for p in sys.argv if p.startswith('--matrix=')), '')
+if PLATFORM:
+    assert PLATFORM in ('core', 'ai', 're')
+    sys.argv.remove('--matrix=' + PLATFORM)
 CATALOG = '--catalog' in sys.argv
 if CATALOG:
     sys.argv.remove('--catalog')
@@ -57,7 +61,10 @@ def run(args, **options):
 
 def test(tmp):
     archive = tmp / 'core.zip'
-    run(['git', '-C', ROOT.parent.parent, 'archive', '--format=zip', '-o', archive, '4.1.0.4', 'upload'])
+    if PLATFORM == 're':
+        archive = ROOT.parent / 're/dist/opencart-4.1.0.4.RE1.zip'
+    else:
+        run(['git', '-C', ROOT.parent.parent, 'archive', '--format=zip', '-o', archive, '4.1.0.4', 'upload'])
     with zipfile.ZipFile(archive) as z:
         z.extractall(tmp)
     web = tmp / 'upload'
@@ -90,15 +97,16 @@ def test(tmp):
             raise RuntimeError('Cannot verify isolated datadir')
         sql('CREATE DATABASE exchange_lab CHARACTER SET utf8mb4')
         client.append('exchange_lab')
-        http_port = 4140 if DEMO else 4141
+        http_port = 4140 if DEMO else {'ai': 4142, 're': 4143}.get(PLATFORM, 4141)
         addr = '127.0.0.1:' + str(http_port)
         with socket.socket() as probe:
             probe.bind(('127.0.0.1', http_port))
         base = 'http://' + addr + '/'
+        extra = ['--language', 'ru-ru', '--demo', '1', '--copy', 'all', '--install', 'default', '--seo_url', '0'] if PLATFORM == 're' else []
         result = run(PHP + ['cli_install.php', 'install', '--username', 'tester', '--password', SECRET,
                             '--email', 'test@example.invalid', '--http_server', base, '--db_hostname', '127.0.0.1',
                             '--db_port', str(dbport), '--db_username', 'root', '--db_password', DBKEY,
-                            '--db_database', 'exchange_lab', '--db_prefix', 'oc_'], cwd=web / 'install')
+                            '--db_database', 'exchange_lab', '--db_prefix', 'oc_'] + extra, cwd=web / 'install')
         if 'SUCCESS!' not in result:
             raise RuntimeError(result.replace(SECRET, '*').replace(DBKEY, '*')[:500])
         print('Clean install', sql('SELECT VERSION()'), 'PHP', run(PHP + ['-r', 'echo PHP_VERSION;']), flush=True)
@@ -114,14 +122,19 @@ if (str_starts_with($_GET['route'] ?? '', 'extension/ocn_exchange/')) {
         time.sleep(.5)
         assert server.poll() is None
         exercise(base + 'admin/index.php?route=', sql, tmp / 'peak.log')
+        if PLATFORM and sys.platform == 'win32':
+            import ctypes
+            counters = (ctypes.c_size_t * 12)()
+            assert ctypes.windll.psapi.GetProcessMemoryInfo(ctypes.c_void_p(int(server._handle)), counters, ctypes.sizeof(counters))
+            print('Server peak working set %.1f MiB' % (counters[8 // ctypes.sizeof(ctypes.c_size_t)] / 1048576), flush=True)
         expected = 0
         for log in (web / 'system/storage/logs').glob('*.log'):
             for line in log.read_text(errors='replace').splitlines():
-                if not DEMO and re.search(r'OCN Exchange operation step: Exception mysqli\.php:\d+', line):
+                if not DEMO and not PLATFORM and re.search(r'OCN Exchange operation step: Exception mysqli\.php:\d+', line):
                     expected += 1  # operation_test.journal_failure deliberately raises one DB error.
                 elif line.strip():
                     raise RuntimeError('Check OpenCart log: ' + re.sub(r'\?.*', '', line[:300]))
-        if not DEMO and not CATALOG:
+        if not DEMO and not CATALOG and not PLATFORM:
             assert expected == 1, 'Expected exactly one injected journal failure'
     finally:
         if server:
@@ -208,6 +221,11 @@ def exercise(base, sql, peaks):
         assert api(ROUTE + '.save', dict(status=1, file_days=1, report_days=30, snapshot_days=14))['success']
         print('http://127.0.0.1:4140/admin/ (tester)', flush=True)
         input('Press Enter to stop and remove the temporary shop. ')
+        return
+
+    if PLATFORM:
+        from matrix import matrix
+        matrix(PLATFORM, peaks, browser, base, token, api, request, sql, upload, module, bench)
         return
 
     bench('core', 'common/dashboard')

@@ -34,7 +34,7 @@ $files[] = 'admin/model/module/change.php';
 $files[] = 'admin/view/javascript/operations.js';
 $files[] = 'admin/view/javascript/profiles.js';
 $files[] = 'admin/controller/profile.php';
-foreach (['product_exchange', 'category_exchange', 'profile'] as $model) {
+foreach (['product_exchange', 'category_exchange', 'profile', 'upgrade'] as $model) {
 	$files[] = "admin/model/module/$model.php";
 }
 foreach (['ru-ru', 'en-gb'] as $language) {
@@ -80,6 +80,12 @@ foreach ($vendors as $vendor => $classes) {
 			throw new RuntimeException("Check namespace in $name");
 		}
 		$files[] = $name;
+	}
+}
+foreach ($files as $name) {
+	if (str_ends_with($name, '.php')) {
+		// Reject broken translations and PHP sources before overwriting the previous ZIP.
+		token_get_all(file_get_contents($root . $name), TOKEN_PARSE);
 	}
 }
 $path = $dist . '/ocn_exchange.ocmod.zip';

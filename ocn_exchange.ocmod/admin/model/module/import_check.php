@@ -26,6 +26,12 @@ class ImportCheck extends \Opencart\System\Engine\Model {
 				continue;
 			} elseif (!$jobs[$job]['active']) {
 				$results[$line]['warning'] = 'check_expired';
+			} elseif ($catalog && $jobs[$job]['legacy'] && (($row['name'] ?? '') !== ''
+				|| ($row['status'] ?? '') !== '' || ($row['category'] ?? '') !== '')) {
+				// beta.1 did not snapshot catalog fields. Never treat DDL defaults as historical values.
+				$results[$line]['status'] = 'conflict';
+				$results[$line]['reason'] = 'check_snapshot';
+				continue;
 			}
 
 			// Only undo the protection added by our own CSV writer for text cells.
@@ -108,8 +114,8 @@ class ImportCheck extends \Opencart\System\Engine\Model {
 		$jobs = [];
 		foreach ($this->db->query($sql)->rows as $job) {
 			$config = json_decode($job['config'], true, flags: JSON_THROW_ON_ERROR);
-			if (!$config['template'] && $config['filters']['entity'] === 'products') {
-				$jobs[$job['job']] = ['language_id' => (int)$config['filters']['language_id'],
+			if (!$config['template'] && ($config['filters']['entity'] ?? 'products') === 'products') {
+				$jobs[$job['job']] = ['legacy' => !isset($config['filters']['entity']), 'language_id' => (int)$config['filters']['language_id'],
 					'store_id' => (int)$config['filters']['store_id'], 'active' => (bool)$job['active'], 'csv' => $config['options']['format'] === 'csv'];
 			}
 		}

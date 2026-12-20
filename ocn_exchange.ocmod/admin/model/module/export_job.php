@@ -66,7 +66,8 @@ class ExportJob extends \Opencart\System\Engine\Model {
 			throw new \DomainException('error_export_job');
 		}
 		$row['config'] = json_decode($row['config'], true, flags: JSON_THROW_ON_ERROR);
-		if (($row['config']['filters']['entity'] ?? '') === 'categories' && !$this->user->hasPermission('access', 'catalog/category')) {
+		$row['config']['filters']['entity'] ??= 'products';
+		if ($row['config']['filters']['entity'] === 'categories' && !$this->user->hasPermission('access', 'catalog/category')) {
 			throw new \DomainException('error_permission');
 		}
 		$store = (int)$row['config']['filters']['store_id'];
@@ -209,7 +210,7 @@ class ExportJob extends \Opencart\System\Engine\Model {
 			throw new \DomainException('error_export_job');
 		}
 		$format = $job['config']['options']['format'];
-		$name = $job['config']['template'] ? 'template' : ($job['config']['filters']['entity'] ?? 'products');
+		$name = $job['config']['template'] ? 'template' : $job['config']['filters']['entity'];
 		$mime = $format === 'csv' ? 'text/csv; charset=utf-8' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 		header('Content-Type: ' . $mime);
 		header('Content-Disposition: attachment; filename="' . $name . '-' . substr($id, 0, 8) . '.' . $format . '"');

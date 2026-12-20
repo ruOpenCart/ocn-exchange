@@ -172,7 +172,8 @@ class ImportJob extends \Opencart\System\Engine\Model {
 		if (!$job) {
 			throw new \DomainException('error_import_job');
 		}
-		$job['config'] = json_decode($job['config'], true, flags: JSON_THROW_ON_ERROR);
+		// beta.1 jobs only compared prices and quantities. Preserve stored JSON for pending confirmations.
+		$job['config'] = json_decode($job['config'], true, flags: JSON_THROW_ON_ERROR) + ['mode' => 'prices', 'profile' => ''];
 		$this->mode($job['config']['mode']);
 		return $job;
 	}
@@ -220,6 +221,14 @@ class ImportJob extends \Opencart\System\Engine\Model {
 		return '';
 	}
 
+	private function headers(string $id, int $sheet, int $header): array {
+		$head = $this->db->query('SELECT cells FROM ' . DB_PREFIX . "ocn_exchange_input WHERE job='$id' AND sheet=$sheet AND line=$header")->row;
+		if (!$head) {
+			throw new \DomainException('error_import_header');
+		}
+		return json_decode($head['cells'], true, flags: JSON_THROW_ON_ERROR);
+	}
+
 	private function preview(string $id, array $config, array $data): array {
 		$sheet = filter_var($data['sheet'] ?? 0, FILTER_VALIDATE_INT);
 		$header = filter_var($data['header'] ?? 1, FILTER_VALIDATE_INT);
@@ -228,11 +237,7 @@ class ImportJob extends \Opencart\System\Engine\Model {
 		}
 		$p = DB_PREFIX . 'ocn_exchange_input';
 		$where = "job='$id' AND sheet=$sheet";
-		$head = $this->db->query("SELECT cells FROM $p WHERE $where AND line=$header")->row;
-		if (!$head) {
-			throw new \DomainException('error_import_header');
-		}
-		$columns = json_decode($head['cells'], true, flags: JSON_THROW_ON_ERROR);
+		$columns = $this->headers($id, $sheet, $header);
 		$mode = $this->mode($data['mode'] ?? $config['mode'] ?? 'prices');
 		$mapping = array_map(function($column) use ($mode) {
 			$field = $this->guess($column);
@@ -292,6 +297,7 @@ class ImportJob extends \Opencart\System\Engine\Model {
 			throw new \DomainException('error_permission');
 		}
 		$this->load->model('extension/ocn_exchange/module/profile');
+		$config['columns'] ??= $this->headers($id, $config['sheet'], $config['header']);
 		$profile = $this->model_extension_ocn_exchange_module_profile->label((int)($data['profile_id'] ?? 0), 'import', $config['columns']);
 		$config = array_replace($config, compact('key', 'decimal', 'mapping', 'mode', 'profile'));
 		$revision = $this->resetJob($id, $config, 'checking');
@@ -339,6 +345,7 @@ class ImportJob extends \Opencart\System\Engine\Model {
 			? $this->model_extension_ocn_exchange_module_import_check->check($rows, $config['key'], $config['decimal'])
 			: $this->{'model_extension_ocn_exchange_module_' . $model}->check($rows, $config);
 		$values = [];
+		$insert = "INSERT INTO {$p}result (job,line,product_id,key_value,key_hash,status,reason,warning,comparison,priority,model_hash,sku_hash) VALUES ";
 		foreach ($results as $line => $result) {
 			$key = $rows[$line][$config['key']] ?? '';
 			if ($mode === 'categories' && $key === '') {
@@ -363,12 +370,12 @@ class ImportJob extends \Opencart\System\Engine\Model {
 			}
 			$values[] = "('$id',$line,$product,'$value',$hash,'{$result['status']}','{$result['reason']}','{$result['warning']}','$json',$priority$extra)";
 			if (count($values) >= 100) {
-				$this->db->query("INSERT INTO {$p}result VALUES " . implode(',', $values));
+				$this->db->query($insert . implode(',', $values));
 				$values = [];
 			}
 		}
 		if ($values) {
-			$this->db->query("INSERT INTO {$p}result VALUES " . implode(',', $values));
+			$this->db->query($insert . implode(',', $values));
 		}
 		$processed = (int)$job['processed'] + count($rows);
 		$done = $processed === $config['total'];

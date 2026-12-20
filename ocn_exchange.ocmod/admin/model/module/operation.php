@@ -165,7 +165,8 @@ class Operation extends \Opencart\System\Engine\Model {
 		if (!$job) {
 			throw new \DomainException('op_invalid');
 		}
-		$config = json_decode($job['config'], true, flags: JSON_THROW_ON_ERROR);
+		// The proof covers the original JSON byte for byte, including for beta.1 plans.
+		$config = json_decode($job['config'], true, flags: JSON_THROW_ON_ERROR) + ['mode' => 'prices', 'profile' => ''];
 		return [hash('sha256', $owner . $id . $job['file_hash'] . $job['revision'] . $job['config']), $config['format'], $job['revision'], $config['mode'], $config['profile']];
 	}
 
@@ -330,7 +331,7 @@ class Operation extends \Opencart\System\Engine\Model {
 		$page = $this->db->query("SELECT line,payload FROM $log WHERE operation='$id' AND status='pending'
 			ORDER BY priority $order,line LIMIT " . self::BATCH . ' FOR UPDATE')->rows;
 		foreach ($page as $record) {
-			$rows[(int)$record['line']] = json_decode($record['payload'], true, flags: JSON_THROW_ON_ERROR);
+			$rows[(int)$record['line']] = json_decode($record['payload'], true, flags: JSON_THROW_ON_ERROR) + ['new' => false];
 			if ($mode === 'categories' && !$rollback) {
 				$rows[(int)$record['line']]['operation'] = $id;
 			}

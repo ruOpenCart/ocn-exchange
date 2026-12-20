@@ -10,6 +10,9 @@
     </div>
   </div>
   <div class="container-fluid">
+    {% if upgrade_error %}
+    <div class="alert alert-danger" role="alert">{{ upgrade_error }}</div>
+    {% else %}
     <div class="nav nav-tabs mb-3" role="tablist" aria-label="{{ heading_title }}">
       {% for tab in ['export', 'import', 'profiles', 'history', 'settings', 'version'] %}
         <button type="button" class="nav-link{% if loop.first %} active{% endif %}" id="tab-{{ tab }}" data-bs-toggle="tab" data-bs-target="#exchange-{{ tab }}" role="tab" aria-controls="exchange-{{ tab }}" aria-selected="{{ loop.first ? 'true' : 'false' }}">{{ _context['tab_' ~ tab] }}</button>
@@ -565,6 +568,7 @@
         <div class="card card-body">{{ version_panel }}</div>
       </section>
     </div>
+    {% endif %}
   </div>
 </div>
 {{ footer }}
