@@ -9,22 +9,24 @@ import zipfile
 def check(root):
     source = root / 'ocn_exchange.ocmod'
     archive = root / 'dist/ocn_exchange.ocmod.zip'
-    expected = {p.relative_to(source).as_posix() for p in source.rglob('*') if p.is_file()}
+    expected = {p.relative_to(source).as_posix(): p for p in source.rglob('*') if p.is_file()}
+    for name in ('LICENSE', 'LICENSE.ru.txt'):
+        expected['system/library/licenses/' + name] = root / name
     with zipfile.ZipFile(archive) as z:
         names = z.namelist()
         assert z.testzip() is None
         assert len(set(n.casefold() for n in names)) == len(names)
-        assert set(names) == expected, set(names) ^ expected
+        assert set(names) == set(expected), set(names) ^ set(expected)
         manifest = json.loads(z.read('install.json'))
         assert manifest['code'] == 'ocn_exchange'
         assert re.fullmatch(r'(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)', manifest['version'])
-        assert 'release' not in manifest['ocn'], 'Review update source before enabling it'
+        assert manifest['ocn']['release'] == {'repository': 'ruOpenCart/ocn-exchange', 'asset': archive.name}
         for name in names:
             path = PurePosixPath(name)
             assert not path.is_absolute() and '..' not in path.parts and '\\' not in name
             assert name == 'install.json' or name.startswith(('admin/', 'system/library/'))
             assert not set(path.parts) & {'vendor', '.git', 'tests', 'storage'}
-            assert z.read(name) == (source / name).read_bytes(), name
+            assert z.read(name) == expected[name].read_bytes(), name
         lock = json.loads(z.read('system/library/kit/kit.json'))
         assert lock['package'] == manifest['code']
         for name, digest in lock['files'].items():

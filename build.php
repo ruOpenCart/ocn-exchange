@@ -15,6 +15,10 @@ $kit = metadata($root . 'system/library/kit/kit.json');
 if ($package['code'] !== 'ocn_exchange' || $kit['package'] !== $package['code'] || !$kit['files']) {
 	throw new RuntimeException('Invalid package');
 }
+if (($package['ocn']['release']['repository'] ?? '') !== 'ruOpenCart/ocn-exchange'
+	|| ($package['ocn']['release']['asset'] ?? '') !== $package['code'] . '.ocmod.zip') {
+	throw new RuntimeException('Invalid release source');
+}
 $files = ['install.json', 'system/library/kit/kit.json'];
 foreach (['controller/module', 'model/module', 'language/ru-ru/module', 'language/en-gb/module'] as $dir) {
 	$files[] = 'admin/' . $dir . '/exchange.php';
@@ -88,7 +92,7 @@ foreach ($files as $name) {
 		token_get_all(file_get_contents($root . $name), TOKEN_PARSE);
 	}
 }
-$path = $dist . '/ocn_exchange.ocmod.zip';
+$path = $dist . '/' . $package['ocn']['release']['asset'];
 $zip = new ZipArchive();
 if ($zip->open($path, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
 	throw new RuntimeException('Cannot create archive');
@@ -96,6 +100,12 @@ if ($zip->open($path, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
 foreach ($files as $name) {
 	if (!$zip->addFile($root . $name, $name) || !$zip->setMtimeName($name, 946684800)) {
 		throw new RuntimeException("Cannot package $name");
+	}
+}
+foreach (['LICENSE', 'LICENSE.ru.txt'] as $license) {
+	$name = 'system/library/licenses/' . $license;
+	if (!$zip->addFile(__DIR__ . '/' . $license, $name) || !$zip->setMtimeName($name, 946684800)) {
+		throw new RuntimeException("Cannot package $license");
 	}
 }
 if (!$zip->close()) {

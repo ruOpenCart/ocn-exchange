@@ -68,7 +68,8 @@ def matrix(platform, peaks, browser, base, token, api, request, sql, upload, mod
         assert value and value[1].strip() == version, version
         assert ('badge text-bg-warning' in value[2]) == ('-' in version)
         if version == '1.0.0':
-            assert 'data-ocn-version-check' not in page
+            assert 'data-ocn-version-check' in page
+            assert 'https://github.com/ruOpenCart/ocn-exchange/releases' in page
             assert ('data-ocn-theme-version' in panel) == (platform != 'core')
         assert request(ROUTE).count('id="menu-ocn"') == 1
 

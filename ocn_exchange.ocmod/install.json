@@ -7,6 +7,10 @@
   "link": "",
   "compatibility": {"opencart_min": "4.1.0.4", "opencart_tested": ["4.1.0.4"], "php_min": "8.1"},
   "ocn": {
+    "release": {
+      "repository": "ruOpenCart/ocn-exchange",
+      "asset": "ocn_exchange.ocmod.zip"
+    },
     "menu": {"route": "extension/ocn_exchange/module/exchange", "icon": "fa-solid fa-file-excel", "sort_order": 85}
   }
 }
