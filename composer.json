@@ -1,0 +1,13 @@
+{
+    "name": "ocn/exchange",
+    "description": "Build dependencies for OCN Exchange",
+    "type": "project",
+    "require": {
+        "php": ">=8.1",
+        "ext-zip": "*",
+        "ext-iconv": "*",
+        "shuchkin/simplexlsx": "^1.1",
+        "shuchkin/simplexlsxgen": "^1.5"
+    },
+    "config": {"platform": {"php": "8.1.0"}, "allow-plugins": false}
+}

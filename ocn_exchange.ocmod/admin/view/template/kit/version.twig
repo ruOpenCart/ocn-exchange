@@ -1,0 +1,64 @@
+{# OCN kit: version, compatibility and updates of the package. #}
+<div class="ocn-version" data-ocn-version data-url="{{ url }}" data-checking="{{ text_checking|e('html_attr') }}" data-installing="{{ text_installing|e('html_attr') }}" data-empty="{{ text_no_releases|e('html_attr') }}"
+     data-failure="{{ error_check|e('html_attr') }}" data-confirm="{{ text_confirm|e('html_attr') }}" data-confirm-downgrade="{{ text_confirm_downgrade|e('html_attr') }}" data-limited="{{ text_limited|e('html_attr') }}"
+     data-installed="{{ text_installed|e('html_attr') }}" data-beta="{{ text_beta|e('html_attr') }}" data-stable="{{ text_stable|e('html_attr') }}" data-install="{{ button_install|e('html_attr') }}">
+  <table class="table table-bordered align-middle">
+    <tbody>
+      <tr>
+        <th scope="row" class="w-50">{{ text_package }}</th>
+        <td>{{ name }}</td>
+      </tr>
+      <tr>
+        <th scope="row">{{ text_product }}</th>
+        <td class="fw-semibold">{{ version }}{% if prerelease %} <span class="badge text-bg-warning">{{ text_prerelease }}</span>{% endif %}</td>
+      </tr>
+      {% if theme_version %}
+      <tr>
+        <th scope="row">{{ text_theme }}</th>
+        <td data-ocn-theme-version>{{ theme_version|e }}</td>
+      </tr>
+      {% endif %}
+      {% if kit_version %}
+      <tr>
+        <th scope="row">{{ text_kit }}</th>
+        <td>{{ kit_version }}</td>
+      </tr>
+      {% endif %}
+    </tbody>
+  </table>
+  {% set badge = {tested: 'success', ok: 'success', untested: 'warning', below: 'danger', unknown: 'secondary'} %}
+  <table class="table table-bordered align-middle">
+    <thead>
+      <tr><th scope="col"></th><th scope="col">{{ text_current }}</th><th scope="col">{{ text_minimum }}</th><th scope="col">{{ text_tested }}</th><th scope="col">{{ text_result }}</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <th scope="row">{{ text_opencart }}</th>
+        <td>{{ check.opencart.current }}</td>
+        <td>{{ check.opencart.min ?: text_none }}</td>
+        <td>{{ check.opencart.tested ? check.opencart.tested|join(', ') : text_none }}</td>
+        <td><span class="badge text-bg-{{ badge[check.opencart.status] }}">{{ _context['text_status_' ~ check.opencart.status] }}</span></td>
+      </tr>
+      <tr>
+        <th scope="row">{{ text_php }}</th>
+        <td>{{ check.php.current }}</td>
+        <td>{{ check.php.min ?: text_none }}</td>
+        <td>—</td>
+        <td><span class="badge text-bg-{{ badge[check.php.status] }}">{{ _context['text_status_' ~ check.php.status] }}</span></td>
+      </tr>
+    </tbody>
+  </table>
+  <h4>{{ text_updates }}</h4>
+  {% if release %}
+    <p class="form-text">{{ text_source|format('<a href="https://github.com/' ~ release.repository|e ~ '/releases" target="_blank" rel="noopener">' ~ release.repository|e ~ '</a>')|raw }}</p>
+    <div role="status" class="alert" data-ocn-version-message hidden></div>
+    <button type="button" class="btn btn-outline-primary" data-ocn-version-check><i class="fa-solid fa-arrows-rotate" aria-hidden="true"></i> {{ button_check }}</button>
+    <table class="table table-bordered align-middle mt-3" data-ocn-version-list hidden>
+      <thead><tr><th scope="col">{{ column_version }}</th><th scope="col">{{ column_type }}</th><th scope="col">{{ column_action }}</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  {% else %}
+    <p class="form-text">{{ text_no_source }}</p>
+  {% endif %}
+</div>
+<script src="../extension/ocn_exchange/admin/view/javascript/kit/version.js?v={{ revision }}" defer></script>

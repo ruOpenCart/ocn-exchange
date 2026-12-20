@@ -1,0 +1,24 @@
+<div class="ocn-preview-header">
+  <h2 id="ocn-preview-title">{{ preview_title }}</h2>
+  <button type="button" class="btn btn-light" data-preview-close title="{{ text_preview_close }}" aria-label="{{ text_preview_close }}">
+    <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+  </button>
+</div>
+<div class="ocn-preview-controls">
+  <div class="btn-group" data-preview-placement role="group" aria-label="{{ text_preview_placement }}">
+    <button type="button" class="btn btn-outline-primary" data-preview-drawer aria-pressed="true"><i class="fa-solid fa-window-maximize" aria-hidden="true"></i> {{ text_preview_drawer }}</button>
+    <button type="button" class="btn btn-outline-primary" data-preview-pin aria-pressed="false"><i class="fa-solid fa-table-columns" aria-hidden="true"></i> {{ text_preview_pin }}</button>
+    <button type="button" class="btn btn-outline-primary" data-preview-bottom aria-pressed="false"><i class="fa-solid fa-arrow-down" aria-hidden="true"></i> {{ text_preview_bottom }}</button>
+  </div>
+  <div class="btn-group" role="group" aria-label="{{ text_preview_mode }}">
+    <button type="button" class="btn btn-outline-primary" data-preview-mode="light" aria-pressed="true"><i class="fa-solid fa-sun" aria-hidden="true"></i> {{ text_preview_light }}</button>
+    <button type="button" class="btn btn-outline-primary" data-preview-mode="dark" aria-pressed="false"><i class="fa-solid fa-moon" aria-hidden="true"></i> {{ text_preview_dark }}</button>
+  </div>
+  <div class="btn-group" role="group" aria-label="{{ text_preview_device }}">
+    {% for size, info in {sm: ['mobile-screen', text_preview_phone, 390], md: ['tablet-screen-button', text_preview_tablet, 768], xl: ['desktop', text_preview_pc, 1440]} %}
+      <button type="button" class="btn btn-outline-primary" data-device="{{ size }}" data-width="{{ info[2] }}" aria-pressed="false">
+        <i class="fa-solid fa-{{ info[0] }}" aria-hidden="true"></i> {{ info[1] }}<small>{{ info[2] }} px</small>
+      </button>
+    {% endfor %}
+  </div>
+</div>
