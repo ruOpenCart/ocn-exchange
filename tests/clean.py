@@ -111,9 +111,15 @@ if (str_starts_with($_GET['route'] ?? '', 'extension/ocn_exchange/')) {
         time.sleep(.5)
         assert server.poll() is None
         exercise(base + 'admin/index.php?route=', sql, tmp / 'peak.log')
+        expected = 0
         for log in (web / 'system/storage/logs').glob('*.log'):
-            if log.stat().st_size:
-                raise RuntimeError('Check OpenCart log: ' + re.sub(r'\?.*', '', log.read_text(errors='replace')[:300]))
+            for line in log.read_text(errors='replace').splitlines():
+                if not DEMO and re.search(r'OCN Exchange operation step: Exception mysqli\.php:\d+', line):
+                    expected += 1  # operation_test.journal_failure deliberately raises one DB error.
+                elif line.strip():
+                    raise RuntimeError('Check OpenCart log: ' + re.sub(r'\?.*', '', line[:300]))
+        if not DEMO:
+            assert expected == 1, 'Expected exactly one injected journal failure'
     finally:
         if server:
             server.terminate()

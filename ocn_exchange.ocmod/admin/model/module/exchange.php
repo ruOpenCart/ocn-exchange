@@ -16,10 +16,17 @@ class Exchange extends \Opencart\System\Engine\Model {
 		$this->model_extension_ocn_exchange_module_export_job->install();
 		$this->load->model('extension/ocn_exchange/module/import_job');
 		$this->model_extension_ocn_exchange_module_import_job->install();
+		$this->load->model('extension/ocn_exchange/module/operation');
+		$this->model_extension_ocn_exchange_module_operation->install();
 		$this->load->model('user/user_group');
-		foreach (['extension/ocn_exchange/export', 'extension/ocn_exchange/import'] as $permission) {
+		foreach (['extension/ocn_exchange/export', 'extension/ocn_exchange/import', 'extension/ocn_exchange/operation'] as $permission) {
 			if (!$this->user->hasPermission('access', $permission)) {
 				$this->model_user_user_group->addPermission($this->user->getGroupId(), 'access', $permission);
+			}
+		}
+		foreach (['extension/ocn_exchange/import', 'extension/ocn_exchange/operation'] as $permission) {
+			if (!$this->user->hasPermission('modify', $permission)) {
+				$this->model_user_user_group->addPermission($this->user->getGroupId(), 'modify', $permission);
 			}
 		}
 		$this->load->model('setting/setting');
@@ -35,6 +42,8 @@ class Exchange extends \Opencart\System\Engine\Model {
 		$this->model_extension_ocn_exchange_module_export_job->uninstall();
 		$this->load->model('extension/ocn_exchange/module/import_job');
 		$this->model_extension_ocn_exchange_module_import_job->uninstall();
+		$this->load->model('extension/ocn_exchange/module/operation');
+		$this->model_extension_ocn_exchange_module_operation->uninstall();
 		$this->load->model('setting/setting');
 		$this->model_setting_setting->deleteSetting(self::CODE);
 		$this->load->model('user/user_group');
@@ -42,7 +51,7 @@ class Exchange extends \Opencart\System\Engine\Model {
 		foreach ($this->model_user_user_group->getUserGroups() as $group) {
 			$permissions = json_decode($group['permission'], true);
 			foreach (['access', 'modify'] as $type) {
-				foreach ([$route, 'extension/ocn_exchange/export', 'extension/ocn_exchange/import'] as $permission) {
+				foreach ([$route, 'extension/ocn_exchange/export', 'extension/ocn_exchange/import', 'extension/ocn_exchange/operation'] as $permission) {
 					if (in_array($permission, $permissions[$type] ?? [], true)) {
 						$this->model_user_user_group->removePermission((int)$group['user_group_id'], $type, $permission);
 					}

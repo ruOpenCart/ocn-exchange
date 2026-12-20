@@ -11,7 +11,7 @@
   </div>
   <div class="container-fluid">
     <div class="nav nav-tabs mb-3" role="tablist" aria-label="{{ heading_title }}">
-      {% for tab in ['export', 'import', 'settings', 'version'] %}
+      {% for tab in ['export', 'import', 'history', 'settings', 'version'] %}
         <button type="button" class="nav-link{% if loop.first %} active{% endif %}" id="tab-{{ tab }}" data-bs-toggle="tab" data-bs-target="#exchange-{{ tab }}" role="tab" aria-controls="exchange-{{ tab }}" aria-selected="{{ loop.first ? 'true' : 'false' }}">{{ _context['tab_' ~ tab] }}</button>
       {% endfor %}
     </div>
@@ -273,6 +273,12 @@
                   <span>{{ text_import_page }} <output id="import-page"></output></span>
                   <button id="import-next" type="button" class="btn btn-light">{{ button_import_next }}</button>
                 </div>
+                {% if can_apply %}
+                  <hr/>
+                  <p class="form-text">{{ text_operation_full }}</p>
+                  <button id="import-apply" type="button" class="btn btn-primary" disabled>{{ button_operation_preview }}</button>
+                  <p id="import-recheck" class="form-text" hidden>{{ text_operation_recheck }}</p>
+                {% endif %}
               </div>
             </div>
           </fieldset>
@@ -280,6 +286,118 @@
         <script src="../extension/ocn_exchange/admin/view/javascript/import.js" defer></script>
         {% endif %}
       </section>
+      <section class="tab-pane" id="exchange-history" role="tabpanel" aria-labelledby="tab-history">
+        {% if not can_history %}
+          <div class="alert alert-info">{{ text_operation_history_denied }}</div>
+        {% else %}
+        <div class="card">
+          <div class="card-header d-flex flex-wrap align-items-center gap-2">
+            <h2 class="h5 me-auto mb-0">{{ tab_history }}</h2>
+            <button type="button" class="btn btn-light" id="history-refresh">{{ button_operation_refresh }}</button>
+          </div>
+          <div class="card-body">
+            <div id="history-error" class="alert alert-danger" role="alert" hidden></div>
+            <p class="form-text">{{ text_operation_reload }}</p>
+            <div class="table-responsive">
+              <table class="table table-bordered align-middle">
+                <thead>
+                  <tr>
+                    <th scope="col">{{ text_operation_date }} (UTC)</th>
+                    <th scope="col">{{ text_operation_operator }}</th>
+                    <th scope="col">{{ text_operation_type }}</th>
+                    <th scope="col">{{ column_status }}</th>
+                    <th scope="col">{{ text_processed }}</th>
+                    <th scope="col">{{ text_operation_applied }}</th>
+                    <th scope="col">{{ text_operation_conflicts }}</th>
+                    <th scope="col">{{ text_operation_excluded }}</th>
+                    <th scope="col">{{ text_operation_seconds }}</th>
+                    <th scope="col">{{ text_operation_expires }}</th>
+                    <th scope="col">{{ text_operation_actions }}</th>
+                  </tr>
+                </thead>
+                <tbody id="history-rows"></tbody>
+              </table>
+            </div>
+            <div class="d-flex flex-wrap gap-2 align-items-center justify-content-end">
+              <button id="history-prev" type="button" class="btn btn-light" disabled>{{ button_import_prev }}</button>
+              <span>{{ text_import_page }} <output id="history-page"></output></span>
+              <button id="history-next" type="button" class="btn btn-light" disabled>{{ button_import_next }}</button>
+            </div>
+          </div>
+        </div>
+        {% endif %}
+      </section>
+      {% if can_history %}
+      <dialog id="exchange-operation" class="border-0 rounded shadow p-0" style="width: 54rem; max-width: 95vw; max-height: 90vh"
+              aria-labelledby="operation-title" data-apply="{{ can_apply ? '1' : '0' }}" data-rollback="{{ can_rollback ? '1' : '0' }}"
+              {% for action, url in operation_urls %}data-url-{{ action }}="{{ url }}" {% endfor %}
+              {% for key in ['apply','rollback','running','paused','done','cancelled','wait','empty','pausing','stopping','cancel_confirm','reload'] %}
+                data-text-{{ key|replace({'_': '-'}) }}="{{ _context['text_operation_' ~ key]|e('html_attr') }}"
+              {% endfor %}
+              {% for key in ['apply','restore','rollback','stop','resume'] %}data-button-{{ key }}="{{ _context['button_operation_' ~ key]|e('html_attr') }}" {% endfor %}
+              data-failure="{{ error_export_request|e('html_attr') }}" data-report="{{ button_import_report|e('html_attr') }}">
+        <div class="p-3">
+          <h2 class="h4" id="operation-title"></h2>
+          <div role="alert" class="alert alert-danger" id="operation-error" hidden></div>
+          <div role="status" id="operation-state" class="mb-2"></div>
+          <progress class="w-100 mb-3" id="operation-progress" hidden></progress>
+          <div class="row row-cols-2 row-cols-md-4 g-2 mb-3" id="operation-summary">
+            {% for key in ['total','excluded','applied','conflicts'] %}
+              <div class="col"><div class="border rounded p-2">{{ _context['text_operation_' ~ key] }} <strong class="d-block fs-5" id="operation-{{ key }}"></strong></div></div>
+            {% endfor %}
+          </div>
+          <div id="operation-plan" hidden>
+            <p class="mb-1"><strong>{{ text_operation_stores }}</strong> <span id="operation-stores"></span></p>
+            <p>{{ text_operation_expires }} <span id="operation-expires"></span></p>
+            <p class="alert alert-warning">{{ text_operation_shared }} <span id="operation-safe" hidden>{{ text_operation_safe }}</span></p>
+            <p class="alert alert-warning" id="operation-warning" hidden>{{ text_import_external }} <strong id="operation-external"></strong></p>
+            <div class="table-responsive mb-3" style="max-height: 30vh">
+              <table class="table table-bordered table-sm mb-0 caption-top">
+                <caption>{{ text_operation_preview }}</caption>
+                <thead class="sticky-top table-light">
+                  <tr>
+                    <th scope="col">{{ text_import_row }}</th><th scope="col">{{ column_product_id }}</th>
+                    {% for field in ['price','quantity'] %}
+                      {% for phase in ['before','after'] %}
+                        <th scope="col">{{ _context['column_' ~ field] }}<br/><small>{{ _context['text_import_' ~ phase] }}</small></th>
+                      {% endfor %}
+                    {% endfor %}
+                    <th scope="col">{{ text_import_reason }}</th>
+                  </tr>
+                </thead>
+                <tbody id="operation-rows"></tbody>
+              </table>
+            </div>
+            <div id="operation-skip-group" class="alert alert-warning" hidden>
+              <p>{{ text_operation_skip_help }}</p>
+              <div class="form-check mb-2">
+                <input type="checkbox" class="form-check-input" id="operation-skip" autocomplete="off"/>
+                <label class="form-check-label" for="operation-skip">{{ text_operation_skip }}</label>
+              </div>
+              <button id="operation-recalculate" type="button" class="btn btn-outline-primary" disabled>{{ button_operation_recalculate }}</button>
+            </div>
+            <p id="operation-none" hidden>{{ text_operation_none }}</p>
+            <div class="form-check mb-3" id="operation-authorize" hidden>
+              <input type="checkbox" class="form-check-input" id="operation-agree" autocomplete="off"/>
+              <label class="form-check-label fw-semibold" for="operation-agree">
+                <span id="operation-agree-apply">{{ text_operation_authorize }}</span>
+                <span id="operation-agree-rollback">{{ text_operation_authorize_rollback }}</span>
+              </label>
+            </div>
+          </div>
+          <p id="operation-stop-help" class="form-text" hidden>{{ text_operation_stop_help }}</p>
+          <div class="d-flex flex-wrap gap-2 justify-content-end">
+            <a id="operation-report" class="btn btn-outline-primary me-auto" hidden>{{ button_import_report }}</a>
+            <button id="operation-pause" type="button" class="btn btn-outline-secondary" hidden>{{ button_operation_pause }}</button>
+            <button id="operation-stop" type="button" class="btn btn-outline-danger" hidden>{{ button_operation_stop }}</button>
+            <button id="operation-resume" type="button" class="btn btn-primary" hidden>{{ button_operation_resume }}</button>
+            <button id="operation-close" type="button" class="btn btn-light">{{ button_operation_close }}</button>
+            <button id="operation-confirm" type="button" class="btn btn-danger" hidden disabled></button>
+          </div>
+        </div>
+      </dialog>
+      <script src="../extension/ocn_exchange/admin/view/javascript/operations.js" defer></script>
+      {% endif %}
       <section class="tab-pane" id="exchange-settings" role="tabpanel" aria-labelledby="tab-settings">
         <div class="row g-3">
           <div class="col-xl-5">

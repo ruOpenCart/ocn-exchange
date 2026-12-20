@@ -46,6 +46,14 @@ class Exchange extends \Opencart\System\Engine\Controller {
 		$data['settings'] = $model->settings();
 		$import = 'extension/ocn_exchange/import';
 		$data['can_import'] = $this->user->hasPermission('access', $import) && $this->user->hasPermission('access', 'catalog/product');
+		$operation = 'extension/ocn_exchange/operation';
+		$data['can_history'] = $data['can_import'] && $this->user->hasPermission('access', $operation);
+		$write = $data['can_history'] && $data['settings']['status'] && $this->user->hasPermission('modify', 'catalog/product');
+		$data['can_apply'] = $write && $this->user->hasPermission('modify', $import);
+		$data['can_rollback'] = $write && $this->user->hasPermission('modify', $operation);
+		foreach (['preview', 'confirm', 'step', 'pause', 'resume', 'cancel', 'history'] as $action) {
+			$data['operation_urls'][$action] = $this->url->link($operation . '.' . $action, $token);
+		}
 		if ($data['can_import'] && $data['settings']['status']) {
 			foreach (['upload', 'preview', 'start', 'step', 'results', 'report'] as $action) {
 				$data['import_urls'][$action] = $this->url->link($import . '.' . $action, $token);

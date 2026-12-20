@@ -138,6 +138,9 @@ class ImportJob extends \Opencart\System\Engine\Model {
 		$this->db->query('START TRANSACTION');
 		try {
 			$job = $this->owned($id, $action === 'results');
+			if ($job['phase'] === 'submitted' && $action !== 'results') {
+				throw new \DomainException('error_import_job');
+			}
 			if ($action !== 'preview' && !hash_equals($job['revision'], $revision)) {
 				throw new \DomainException('error_import_job');
 			}
@@ -267,7 +270,11 @@ class ImportJob extends \Opencart\System\Engine\Model {
 			$hash = trim($key) === '' ? 'NULL' : "UNHEX('" . hash('sha256', $key) . "')";
 			$value = $this->db->escape($key);
 			$product = (int)$result['product_id'];
-			$json = $this->json(['before' => $result['before'], 'after' => $result['after']]);
+			$comparison = ['before' => $result['before'], 'after' => $result['after']];
+			if (isset($result['identity'])) {
+				$comparison += ['identity' => $result['identity'], 'key' => $config['key'], 'key_value' => $result['key_value']];
+			}
+			$json = $this->json($comparison);
 			$values[] = "('$id',$line,$product,'$value',$hash,'{$result['status']}','{$result['reason']}','{$result['warning']}','$json')";
 		}
 		$this->db->query("INSERT INTO {$p}result (job,line,product_id,key_value,key_hash,status,reason,warning,comparison) VALUES " . implode(',', $values));
@@ -292,6 +299,7 @@ class ImportJob extends \Opencart\System\Engine\Model {
 		foreach ($this->db->query("SELECT line,product_id,key_value,status,reason,warning,comparison FROM $p WHERE $where
 			ORDER BY line LIMIT $offset,$limit")->rows as $item) {
 			$row = json_decode($item['comparison'], true, flags: JSON_THROW_ON_ERROR);
+			unset($row['identity'], $row['key'], $row['key_value']);
 			foreach (['reason', 'warning'] as $field) {
 				$row[$field] = $item[$field] === '' ? '' : $this->language->get($item[$field]);
 			}
@@ -303,7 +311,7 @@ class ImportJob extends \Opencart\System\Engine\Model {
 
 	private function results(string $id, array $job, array $data): array {
 		$status = $data['status'] ?? '';
-		if ($job['phase'] !== 'ready' || ($status !== '' && !in_array($status, self::STATUSES, true))) {
+		if (!in_array($job['phase'], ['ready', 'submitted'], true) || ($status !== '' && !in_array($status, self::STATUSES, true))) {
 			throw new \DomainException('error_import_job');
 		}
 		$p = DB_PREFIX . 'ocn_exchange_result';
@@ -338,7 +346,7 @@ class ImportJob extends \Opencart\System\Engine\Model {
 		$this->db->query('START TRANSACTION');
 		try {
 			$job = $this->owned($id, true);
-			if ($job['phase'] !== 'ready' || !hash_equals($job['revision'], $revision)) {
+			if (!in_array($job['phase'], ['ready', 'submitted'], true) || !hash_equals($job['revision'], $revision)) {
 				throw new \DomainException('error_import_job');
 			}
 			$labels = ['text_import_row', 'text_import_key', 'column_product_id'];

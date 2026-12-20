@@ -28,8 +28,12 @@ $files[] = 'admin/controller/import.php';
 $files[] = 'admin/model/module/import_job.php';
 $files[] = 'admin/model/module/import_check.php';
 $files[] = 'admin/view/javascript/import.js';
+$files[] = 'admin/controller/operation.php';
+$files[] = 'admin/model/module/operation.php';
+$files[] = 'admin/model/module/change.php';
+$files[] = 'admin/view/javascript/operations.js';
 foreach (['ru-ru', 'en-gb'] as $language) {
-	foreach (['import', 'import_check'] as $name) {
+	foreach (['import', 'import_check', 'operation', 'change'] as $name) {
 		$files[] = "admin/language/$language/module/$name.php";
 	}
 }

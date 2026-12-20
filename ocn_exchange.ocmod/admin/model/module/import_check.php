@@ -75,6 +75,14 @@ class ImportCheck extends \Opencart\System\Engine\Model {
 				continue;
 			}
 			$result = $this->compare($row, $products[$id], $snapshots[$job][$id] ?? null, $jobs[$job]['active'] ?? false, $decimal);
+			if ($result['status'] === 'changed') {
+				require_once __DIR__ . '/change.php';
+				$result['identity'] = [
+					'model' => $this->text($products[$id]['model']),
+					'sku' => Change::skuHash(array_keys($products[$id]['codes'] ?? []))
+				];
+				$result['key_value'] = $row[$key];
+			}
 			$results[$line] = $result + ['product_id' => $id] + $results[$line];
 		}
 		return $results;
@@ -121,7 +129,7 @@ class ImportCheck extends \Opencart\System\Engine\Model {
 	}
 
 	// Compare exact bytes. Multiple copies of a code on the same product count as one match.
-	private function lookup(string $key, array $search): array {
+	public function lookup(string $key, array $search): array {
 		$literals = [];
 		foreach ($search as $value) {
 			if (mb_strlen($value, 'UTF-8') > ($key === 'model' ? 64 : 255)) {

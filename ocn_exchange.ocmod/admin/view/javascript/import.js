@@ -12,6 +12,7 @@
     const message = get('message');
     const fields = get('fields');
     const results = get('results');
+    const apply = get('apply');
     const status = get('status');
     const labels = new Map(Array.from(status.options, option => [option.value, option.text]));
     let job;
@@ -70,9 +71,18 @@
         return element;
     }
 
+    function clearResults() {
+        results.hidden = true;
+        if (apply) {
+            apply.disabled = true;
+            apply.dispatchEvent(new Event('invalidate'));
+        }
+    }
+
     function resetFile() {
+        clearResults();
         job = revision = null;
-        results.hidden = error.hidden = get('mapping').hidden = get('preview').hidden = get('sheet-group').hidden = true;
+        error.hidden = get('mapping').hidden = get('preview').hidden = get('sheet-group').hidden = true;
         const csv = /\.csv$/i.test(get('file').files[0]?.name ?? '');
         form.querySelectorAll('[data-csv]').forEach(group => group.hidden = !csv);
         get('decimal').disabled = !csv;
@@ -84,7 +94,7 @@
     }
 
     function validateMapping() {
-        results.hidden = true;
+        clearResults();
         const values = mapping();
         let valid = values.includes(get('key').value) && (values.includes('price') || values.includes('quantity'));
         for (const select of fields.querySelectorAll('select')) {
@@ -136,7 +146,8 @@
     }
 
     function preview() {
-        results.hidden = get('mapping').hidden = true;
+        clearResults();
+        get('mapping').hidden = true;
         if (!job || !get('header').reportValidity()) return;
         run(ui.reading, async () => {
             showPreview(await post('preview', {job, sheet: get('sheet').value || '0', header: get('header').value}));
@@ -184,6 +195,12 @@
         get('page').textContent = page + ' / ' + Math.max(1, data.pages);
         get('prev').disabled = page <= 1;
         get('next').disabled = page >= data.pages;
+        if (apply) {
+            apply.dataset.job = job;
+            apply.dataset.revision = revision;
+            apply.disabled = !Number(data.summary.changed) || apply.dataset.confirmed === revision;
+            get('recheck').hidden = apply.dataset.confirmed !== revision;
+        }
         results.hidden = false;
     }
 
@@ -209,7 +226,7 @@
     });
 
     get('check').addEventListener('click', () => run(ui.checking, async () => {
-        results.hidden = true;
+        clearResults();
         let state = await post('start', {
             job, revision, key: get('key').value, decimal: get('decimal').value, mapping: mapping()
         });
