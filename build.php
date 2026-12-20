@@ -1,0 +1,72 @@
+<?php
+declare(strict_types=1);
+
+if (PHP_SAPI !== 'cli') {
+	exit;
+}
+$root = __DIR__ . '/ocn_exchange.ocmod/';
+$dist = __DIR__ . '/dist';
+$deps = 'system/library/exchange/deps/';
+function metadata(string $path): array {
+	return json_decode(file_get_contents($path), true, flags: JSON_THROW_ON_ERROR);
+}
+$package = metadata($root . 'install.json');
+$kit = metadata($root . 'system/library/kit/kit.json');
+if ($package['code'] !== 'ocn_exchange' || $kit['package'] !== $package['code'] || !$kit['files']) {
+	throw new RuntimeException('Invalid package');
+}
+$files = ['install.json', 'system/library/kit/kit.json'];
+foreach ($kit['files'] as $name => $hash) {
+	if (hash('sha256', str_replace("\r\n", "\n", file_get_contents($root . $name))) !== $hash) {
+		throw new RuntimeException("Kit mismatch: $name");
+	}
+	$files[] = $name;
+}
+foreach (['bootstrap', 'csv', 'xlsx'] as $file) {
+	$files[] = "system/library/exchange/$file.php";
+}
+foreach ([$dist, $root . $deps] as $directory) {
+	if (!is_dir($directory) && !mkdir($directory, 0755, true)) {
+		throw new RuntimeException("Cannot create $directory");
+	}
+}
+
+// Only these three single-namespace sources are shipped. No global Composer loader.
+$vendors = ['simplexlsx' => ['SimpleXLSX', 'SimpleXLSXEx'], 'simplexlsxgen' => ['SimpleXLSXGen']];
+$installed = array_column(metadata(__DIR__ . '/vendor/composer/installed.json')['packages'], null, 'name');
+$locked = array_column(metadata(__DIR__ . '/composer.lock')['packages'], null, 'name');
+foreach ($vendors as $vendor => $classes) {
+	$id = 'shuchkin/' . $vendor;
+	if (!isset($installed[$id], $locked[$id]) || $installed[$id]['source'] !== $locked[$id]['source']) {
+		throw new RuntimeException("Run composer install for $id");
+	}
+	$source = __DIR__ . '/vendor/' . $id;
+	$license = $deps . $vendor . '-license.md';
+	if (!copy($source . '/license.md', $root . $license)) {
+		throw new RuntimeException("Missing license: $id");
+	}
+	$files[] = $license;
+	foreach ($classes as $class) {
+		$name = $deps . $class . '.php';
+		$content = str_replace('namespace Shuchkin;', 'namespace Ocn\Exchange\Deps;',
+			file_get_contents("$source/src/$class.php"), $count);
+		if ($count !== 1 || file_put_contents($root . $name, $content) !== strlen($content)) {
+			throw new RuntimeException("Check namespace in $name");
+		}
+		$files[] = $name;
+	}
+}
+$path = $dist . '/ocn_exchange.ocmod.zip';
+$zip = new ZipArchive();
+if ($zip->open($path, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
+	throw new RuntimeException('Cannot create archive');
+}
+foreach ($files as $name) {
+	if (!$zip->addFile($root . $name, $name) || !$zip->setMtimeName($name, 946684800)) {
+		throw new RuntimeException("Cannot package $name");
+	}
+}
+if (!$zip->close()) {
+	throw new RuntimeException('Cannot finalize archive');
+}
+echo $package['version'], ' / Kit ', $kit['version'], ' / ', filesize($path), ' bytes / SHA256 ', hash_file('sha256', $path), PHP_EOL;
