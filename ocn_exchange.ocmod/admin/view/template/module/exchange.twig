@@ -11,13 +11,135 @@
   </div>
   <div class="container-fluid">
     <div class="nav nav-tabs mb-3" role="tablist" aria-label="{{ heading_title }}">
-      {% for tab in ['settings', 'version'] %}
+      {% for tab in ['export', 'settings', 'version'] %}
         <button type="button" class="nav-link{% if loop.first %} active{% endif %}" id="tab-{{ tab }}" data-bs-toggle="tab" data-bs-target="#exchange-{{ tab }}" role="tab" aria-controls="exchange-{{ tab }}" aria-selected="{{ loop.first ? 'true' : 'false' }}">{{ _context['tab_' ~ tab] }}</button>
       {% endfor %}
     </div>
     <div class="tab-content">
-      <section class="tab-pane active" id="exchange-settings" role="tabpanel" aria-labelledby="tab-settings">
-        <div class="alert alert-info"><i class="fa-solid fa-circle-info" aria-hidden="true"></i> {{ text_stage }}</div>
+      <section class="tab-pane active" id="exchange-export" role="tabpanel" aria-labelledby="tab-export">
+        {% if not settings.status or not can_export %}
+          <div class="alert alert-info">{{ settings.status ? text_export_denied : text_export_disabled }}</div>
+        {% else %}
+        <form id="form-exchange-export" method="post" autocomplete="off"
+              data-count="{{ export_urls.count }}" data-start="{{ export_urls.start }}"
+              data-step="{{ export_urls.step }}" data-cancel="{{ export_urls.cancel }}"
+              data-failure="{{ error_export_request|e('html_attr') }}" data-preparing="{{ text_preparing|e('html_attr') }}"
+              data-processed="{{ text_processed|e('html_attr') }}" data-ready="{{ text_ready|e('html_attr') }}"
+              data-cancelling="{{ text_cancelling|e('html_attr') }}" data-cancelled="{{ text_cancelled|e('html_attr') }}">
+          <fieldset disabled data-options>
+            <div class="row g-3 mb-3">
+              <div class="col-xl-7">
+                <div class="card mb-3" data-filters>
+                  <h2 class="card-header h5 d-flex flex-wrap justify-content-between gap-2">
+                    {{ text_products }}
+                    <span class="badge text-bg-primary">{{ text_matches }} <output data-total>…</output></span>
+                  </h2>
+                  <div class="card-body row g-3">
+                    {% for key, list in {'store': 'stores', 'language': 'languages', 'category': 'categories', 'manufacturer': 'manufacturers'} %}
+                      <div class="col-sm-6">
+                        <label class="form-label" for="exchange-{{ key }}">{{ key in ['store', 'language'] ? _context['entry_' ~ key] : _context['column_' ~ key] }}</label>
+                        <select class="form-select" id="exchange-{{ key }}" name="{{ key }}_id">
+                          {% if key in ['category', 'manufacturer'] %}<option value="0">{{ text_all }}</option>{% endif %}
+                          {% for option in export_options[list] %}
+                            <option value="{{ option.id }}"{% if (key == 'store' and option.id == 0) or (key == 'language' and option.id == export_options.language_id) %} selected{% endif %}>{{ option.name|e }}</option>
+                          {% endfor %}
+                        </select>
+                        {% if key == 'category' %}
+                          <div class="form-check mt-2">
+                            <input id="exchange-subcategories" class="form-check-input" type="checkbox" name="subcategories" value="1"/>
+                            <label for="exchange-subcategories" class="form-check-label">{{ entry_subcategories }}</label>
+                          </div>
+                        {% endif %}
+                      </div>
+                    {% endfor %}
+                    <div class="col-sm-6">
+                      <label class="form-label" for="exchange-status">{{ column_status }}</label>
+                      <select class="form-select" id="exchange-status" name="status">
+                        <option value="">{{ text_all }}</option><option value="1">{{ text_enabled }}</option><option value="0">{{ text_disabled }}</option>
+                      </select>
+                    </div>
+                    <div class="col-sm-6">
+                      <label class="form-label" for="exchange-stock">{{ entry_stock }}</label>
+                      <select class="form-select" id="exchange-stock" name="stock">
+                        <option value="">{{ text_all }}</option><option value="in">{{ text_in }}</option><option value="out">{{ text_out }}</option>
+                      </select>
+                    </div>
+                    {% for key in ['name', 'model', 'sku', 'ids'] %}
+                      <div class="col-sm-6">
+                        <label class="form-label" for="exchange-{{ key }}">{{ key == 'ids' ? entry_ids : _context['column_' ~ key] }}</label>
+                        <input class="form-control" id="exchange-{{ key }}" type="text" name="{{ key }}"/>
+                        {% if key == 'sku' %}<div class="form-text">{{ help_sku }}</div>{% endif %}
+                      </div>
+                    {% endfor %}
+                    <p class="form-text mb-0">{{ text_export_scope }}</p>
+                  </div>
+                </div>
+                <div class="card">
+                  <h2 class="card-header h5">{{ text_file }}</h2>
+                  <div class="card-body row g-3">
+                    <div class="col-sm-4">
+                      <label class="form-label" for="exchange-format">{{ entry_format }}</label>
+                      <select id="exchange-format" class="form-select" name="format">
+                        <option value="xlsx">XLSX</option><option value="csv">CSV (UTF-8)</option>
+                      </select>
+                    </div>
+                    <div class="col-sm-4" data-csv hidden>
+                      <label class="form-label" for="exchange-delimiter">{{ entry_delimiter }}</label>
+                      <select id="exchange-delimiter" class="form-select" name="delimiter">
+                        <option value=";">;</option><option value=",">,</option><option value="tab">{{ text_tab_char }}</option>
+                      </select>
+                    </div>
+                    <div class="col-sm-4" data-csv hidden>
+                      <label class="form-label" for="exchange-decimal">{{ entry_decimal }}</label>
+                      <select id="exchange-decimal" class="form-select" name="decimal">
+                        <option value=".">.</option><option value=",">,</option>
+                      </select>
+                    </div>
+                    <p class="form-text mb-0" data-csv hidden>{{ help_csv }}</p>
+                  </div>
+                </div>
+              </div>
+              <div class="col-xl-5">
+                <div class="card">
+                  <h2 class="card-header h5">{{ text_columns }}</h2>
+                  <ul class="list-group list-group-flush" data-columns>
+                    {% for key in ['product_id', 'sku', 'model', 'name', 'price', 'quantity', 'status', 'manufacturer', 'category', 'subtract', 'stock_status_id', 'date_modified'] %}
+                      {% set title = _context['column_' ~ key] %}
+                      <li class="list-group-item d-flex align-items-center gap-2 py-1">
+                        {% if key == 'product_id' %}<input type="hidden" name="columns[]" value="product_id"/>{% endif %}
+                        <label class="d-flex align-items-center gap-2 me-auto mb-0">
+                          <input type="checkbox" class="form-check-input mt-0"{% if key == 'product_id' %} disabled{% else %} name="columns[]" value="{{ key }}"{% endif %}{% if loop.index <= 6 %} checked{% endif %}/>
+                          {{ title }}
+                        </label>
+                        {% for direction in ['up', 'down'] %}
+                          <button type="button" class="btn btn-light btn-sm" data-move="{{ direction }}" aria-label="{{ _context['button_move_' ~ direction] }} · {{ title }}">
+                            <i class="fa-solid fa-arrow-{{ direction }}" aria-hidden="true"></i>
+                          </button>
+                        {% endfor %}
+                      </li>
+                    {% endfor %}
+                  </ul>
+                  <div class="card-footer small">{{ help_columns }}</div>
+                </div>
+              </div>
+            </div>
+            <div class="d-flex flex-wrap gap-2">
+              <button type="submit" class="btn btn-primary"><i class="fa-solid fa-file-export" aria-hidden="true"></i> {{ button_export }}</button>
+              <button type="submit" class="btn btn-outline-secondary" data-template>{{ button_template }}</button>
+            </div>
+          </fieldset>
+          <div class="mt-3">
+            <div role="alert" class="alert alert-danger" data-error hidden></div>
+            <div role="status" data-message></div>
+            <progress class="w-100" data-progress hidden></progress>
+            <button type="button" class="btn btn-outline-danger mt-2" data-stop hidden>{{ button_cancel_export }}</button>
+            <a class="btn btn-success mt-2" data-download hidden><i class="fa-solid fa-download" aria-hidden="true"></i> {{ button_get_file }}</a>
+          </div>
+        </form>
+        <script src="../extension/ocn_exchange/admin/view/javascript/exchange.js" defer></script>
+        {% endif %}
+      </section>
+      <section class="tab-pane" id="exchange-settings" role="tabpanel" aria-labelledby="tab-settings">
         <div class="row g-3">
           <div class="col-xl-5">
             <form id="form-exchange" class="card" action="{{ save }}" method="post" data-oc-toggle="ajax">
@@ -28,6 +150,7 @@
                     <input type="hidden" name="status" value="0"/>
                     <input type="checkbox" class="form-check-input" role="switch" id="input-status" name="status" value="1"{% if settings.status %} checked{% endif %}/>
                     <label for="input-status" class="form-check-label fw-semibold">{{ entry_status }}</label>
+                    {% if can_modify %}<div class="form-text">{{ help_reload }}</div>{% endif %}
                     <div id="error-status" class="invalid-feedback"></div>
                   </div>
                   <h2 class="h5">{{ text_retention }}</h2>
@@ -58,7 +181,7 @@
               <div class="table-responsive">
                 <table class="table table-striped align-middle mb-0">
                   <thead>
-                    <tr><th scope="col">{{ column_check }}</th><th scope="col">{{ column_value }}</th><th scope="col">{{ column_status }}</th></tr>
+                    <tr><th scope="col">{{ column_check }}</th><th scope="col">{{ column_value }}</th><th scope="col">{{ column_result }}</th></tr>
                   </thead>
                   <tbody>
                     {% set colors = {'ok': 'success', 'warning': 'warning', 'error': 'danger'} %}

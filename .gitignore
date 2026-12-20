@@ -1,3 +1,4 @@
 /vendor/
+/tests/__pycache__/
 /dist/
 /ocn_exchange.ocmod/system/library/exchange/deps/

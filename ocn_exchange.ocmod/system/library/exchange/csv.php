@@ -11,7 +11,7 @@ final class Csv implements Table {
 		}
 	}
 
-	public function write(string $path, array $types, iterable $rows): void {
+	public function write(string $path, array $types, iterable $rows, array $header = []): void {
 		$file = fopen($path, 'wb');
 		if (!$file) {
 			throw new \RuntimeException('Cannot create CSV');
@@ -19,6 +19,9 @@ final class Csv implements Table {
 		try {
 			if (fwrite($file, "\xEF\xBB\xBF") !== 3) {
 				throw new \RuntimeException('Cannot write BOM');
+			}
+			if ($header && fputcsv($file, $header, $this->delimiter, '"', '', "\r\n") === false) {
+				throw new \RuntimeException('Cannot write CSV header');
 			}
 			foreach (checkedRows($types, $rows) as $row) {
 				foreach ($row as $i => $value) {

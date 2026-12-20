@@ -12,6 +12,12 @@ class Exchange extends \Opencart\System\Engine\Model {
 	public function install(): void {
 		$this->load->model('extension/ocn_exchange/kit/setup');
 		$this->model_extension_ocn_exchange_kit_setup->install();
+		$this->load->model('extension/ocn_exchange/module/export_job');
+		$this->model_extension_ocn_exchange_module_export_job->install();
+		$this->load->model('user/user_group');
+		if (!$this->user->hasPermission('access', 'extension/ocn_exchange/export')) {
+			$this->model_user_user_group->addPermission($this->user->getGroupId(), 'access', 'extension/ocn_exchange/export');
+		}
 		$this->load->model('setting/setting');
 		if (!$this->model_setting_setting->getSetting(self::CODE)) {
 			$this->save(self::DEFAULTS);
@@ -21,6 +27,8 @@ class Exchange extends \Opencart\System\Engine\Model {
 	public function uninstall(): void {
 		$this->load->model('extension/ocn_exchange/kit/setup');
 		$this->model_extension_ocn_exchange_kit_setup->uninstall();
+		$this->load->model('extension/ocn_exchange/module/export_job');
+		$this->model_extension_ocn_exchange_module_export_job->uninstall();
 		$this->load->model('setting/setting');
 		$this->model_setting_setting->deleteSetting(self::CODE);
 		$this->load->model('user/user_group');
@@ -28,8 +36,10 @@ class Exchange extends \Opencart\System\Engine\Model {
 		foreach ($this->model_user_user_group->getUserGroups() as $group) {
 			$permissions = json_decode($group['permission'], true);
 			foreach (['access', 'modify'] as $type) {
-				if (in_array($route, $permissions[$type] ?? [], true)) {
-					$this->model_user_user_group->removePermission((int)$group['user_group_id'], $type, $route);
+				foreach ([$route, 'extension/ocn_exchange/export'] as $permission) {
+					if (in_array($permission, $permissions[$type] ?? [], true)) {
+						$this->model_user_user_group->removePermission((int)$group['user_group_id'], $type, $permission);
+					}
 				}
 			}
 		}

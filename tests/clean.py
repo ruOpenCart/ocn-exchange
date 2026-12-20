@@ -79,7 +79,9 @@ def test(tmp):
             raise RuntimeError('Cannot verify isolated datadir')
         sql('CREATE DATABASE exchange_lab CHARACTER SET utf8mb4')
         client.append('exchange_lab')
-        addr = '127.0.0.1:' + str(port())
+        addr = '127.0.0.1:4141'
+        with socket.socket() as probe:
+            probe.bind(('127.0.0.1', 4141))
         base = 'http://' + addr + '/'
         result = run(PHP + ['cli_install.php', 'install', '--username', 'tester', '--password', SECRET,
                             '--email', 'test@example.invalid', '--http_server', base, '--db_hostname', '127.0.0.1',
@@ -88,10 +90,18 @@ def test(tmp):
         if 'SUCCESS!' not in result:
             raise RuntimeError(result.replace(SECRET, '*').replace(DBKEY, '*')[:500])
         print('Clean install', sql('SELECT VERSION()'), 'PHP', run(PHP + ['-r', 'echo PHP_VERSION;']), flush=True)
-        server = sp.Popen(PHP + ['-S', addr, '-t', str(web)], cwd=web, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
+        monitor = tmp / 'peak.php'
+        monitor.write_text("""<?php
+if (str_starts_with($_GET['route'] ?? '', 'extension/ocn_exchange/export.')) {
+    register_shutdown_function(static function () {
+        file_put_contents(__DIR__.'/peak.log', memory_get_peak_usage(true).PHP_EOL, FILE_APPEND);
+    });
+}
+""")
+        server = sp.Popen(PHP + ['-d', 'auto_prepend_file=' + str(monitor), '-S', addr, '-t', str(web)], cwd=web, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
         time.sleep(.5)
         assert server.poll() is None
-        exercise(base + 'admin/index.php?route=', sql)
+        exercise(base + 'admin/index.php?route=', sql, tmp / 'peak.log')
         for log in (web / 'system/storage/logs').glob('*.log'):
             if log.stat().st_size:
                 raise RuntimeError('Check OpenCart log: ' + re.sub(r'\?.*', '', log.read_text(errors='replace')[:300]))
@@ -108,7 +118,7 @@ def test(tmp):
                 db.wait()
 
 
-def exercise(base, sql):
+def exercise(base, sql, peaks):
     browser = http.build_opener(http.ProxyHandler({}), http.HTTPCookieProcessor(CookieJar()))
     token = ''
 
@@ -121,7 +131,7 @@ def exercise(base, sql):
             data = (f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{data.name}"\r\n'
                     'Content-Type: application/zip\r\n\r\n').encode() + data.read_bytes() + f'\r\n--{boundary}--\r\n'.encode()
         elif data is not None:
-            data = urlencode(data).encode()
+            data = urlencode(data, doseq=True).encode()
         with browser.open(http.Request(url, data, headers), timeout=20) as reply:
             return reply.read().decode('utf-8')
 
@@ -176,7 +186,7 @@ def exercise(base, sql):
     page = bench('settings', ROUTE)
     assert 'file_days' in page and 'InnoDB' in page and 'SimpleXLSX' in page
     assert 'Retention periods' in page and 'Server checks' in page
-    assert '1.0.0-alpha.2' in page and '4.1.0.4' in page
+    assert json.loads((ROOT / 'ocn_exchange.ocmod/install.json').read_text())['version'] in page and '4.1.0.4' in page
     assert 'text-bg-danger' not in page
     assert 'file_days' in request(ROUTE) and 'form-exchange' not in request(ROUTE + '.uninstall')
     assert sql("SELECT COUNT(*) FROM oc_event WHERE code='ocn_exchange_ocn_menu'") == '1'
@@ -196,10 +206,15 @@ def exercise(base, sql):
     assert ROUTE not in request('common/dashboard')
     sql("UPDATE oc_user_group SET permission='" + json.dumps(dict(access=[ROUTE], modify=[])) + "' WHERE user_group_id=99")
     assert '<fieldset disabled' in request(ROUTE)
+    assert 'form-exchange-export' not in request(ROUTE)
+    sql("UPDATE oc_user_group SET permission='" + json.dumps(dict(access=[ROUTE, 'extension/ocn_exchange/export'], modify=[])) + "' WHERE user_group_id=99")
+    api('extension/ocn_exchange/export.count', dict(language_id=1), True)
     api(ROUTE + '.save', dict(settings, file_days=9), True)
     sql("UPDATE oc_user SET user_group_id=1 WHERE user_id=1")
     assert sql("SELECT value FROM oc_setting WHERE `key`='module_exchange_file_days'") == '7'
     print('Settings and permissions OK', flush=True)
+    from export_test import check_export
+    check_export(api, sql, browser, base, token, peaks)
     slider = upload('slider', ROOT.parent / 'slider/dist/ocn_slider.ocmod.zip')
     module('slider', 'install')
     page = bench('both', 'common/dashboard')
@@ -208,6 +223,7 @@ def exercise(base, sql):
     sql("INSERT INTO oc_ocn_settings_history (package,scope,category,author,created,payload) VALUES "
         "('ocn_slider','lab','test','fixture',NOW(),'{}'),('ocn_exchange','lab','test','fixture',NOW(),'{}')")
     module('exchange', 'uninstall')
+    assert not sql("SHOW TABLES LIKE 'oc_ocn_exchange_%'")
     assert sql("SELECT package FROM oc_ocn_settings_history WHERE scope='lab'") == 'ocn_slider'
     assert sql("SELECT COUNT(*) FROM oc_setting WHERE code='module_exchange'") == '0'
     assert sql("SELECT COUNT(*) FROM oc_event WHERE code='ocn_exchange_ocn_menu'") == '0'
@@ -230,6 +246,7 @@ def exercise(base, sql):
     page = request(ROUTE)
     assert 'Сроки хранения' in page and 'Проверка сервера' in page and 'Импорт и экспорт' in page
     assert 'сохранены' in api(ROUTE + '.save', settings)['success']
+    check_export(api, sql, browser, base, token, peaks, russian=True)
     print('RU and EN OK')
 
 

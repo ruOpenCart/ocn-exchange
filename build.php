@@ -20,6 +20,10 @@ foreach (['controller/module', 'model/module', 'language/ru-ru/module', 'languag
 	$files[] = 'admin/' . $dir . '/exchange.php';
 }
 $files[] = 'admin/view/template/module/exchange.twig';
+$files[] = 'admin/controller/export.php';
+$files[] = 'admin/model/module/export_catalog.php';
+$files[] = 'admin/model/module/export_job.php';
+$files[] = 'admin/view/javascript/exchange.js';
 foreach ($kit['files'] as $name => $hash) {
 	if (hash('sha256', str_replace("\r\n", "\n", file_get_contents($root . $name))) !== $hash) {
 		throw new RuntimeException("Kit mismatch: $name");

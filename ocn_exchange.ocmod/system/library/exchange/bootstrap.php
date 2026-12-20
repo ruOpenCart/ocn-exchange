@@ -25,6 +25,7 @@ function checkedRows(array $types, iterable $rows): \Generator {
 				'text' => mb_check_encoding($value, 'UTF-8'),
 				'decimal' => preg_match('/^(0|[1-9]\d{0,10})(\.\d{1,4})?$/D', $value),
 				'integer' => preg_match('/^(0|[1-9]\d{0,9})$/D', $value) && $value <= 2147483647,
+				'stock' => preg_match('/^-?(0|[1-9]\d{0,9})$/D', $value) && $value >= -2147483648 && $value <= 2147483647,
 				default => throw new \InvalidArgumentException('Unknown type')
 			};
 			if (!$valid && $value !== '') {

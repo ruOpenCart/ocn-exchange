@@ -6,18 +6,18 @@ namespace Ocn\Exchange;
 use Ocn\Exchange\Deps\SimpleXLSX;
 use Ocn\Exchange\Deps\SimpleXLSXGen;
 
-// Prototype for trusted fixtures only. No upload endpoint.
+// Reading is restricted to trusted test fixtures. No upload endpoint.
 final class Xlsx implements Table {
-	public function write(string $path, array $types, iterable $rows): void {
+	public function write(string $path, array $types, iterable $rows, array $header = []): void {
 		require_once __DIR__ . '/deps/SimpleXLSXGen.php';
-		$data = [];
+		$data = $header ? [array_map([SimpleXLSXGen::class, 'raw'], $header)] : [];
 		foreach (checkedRows($types, $rows) as $row) {
 			foreach ($row as $i => $value) {
 				if ($value !== '') {
 					$row[$i] = match ($types[$i]) {
 						'text' => SimpleXLSXGen::raw($value),
 						'decimal' => '<style nf="0.0000">' . $value . '</style>',
-						'integer' => $value
+						'integer', 'stock' => $value
 					};
 				}
 			}
