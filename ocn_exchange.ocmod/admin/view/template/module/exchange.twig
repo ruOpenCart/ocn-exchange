@@ -1,0 +1,90 @@
+{{ header }}{{ column_left }}
+<div id="content">
+  <div class="page-header">
+    <div class="container-fluid">
+      <a href="{{ back }}" class="btn btn-light float-end"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i> {{ button_back }}</a>
+      <h1>{{ heading_title }}</h1>
+      <ol class="breadcrumb">
+        {% for crumb in breadcrumbs %}<li class="breadcrumb-item"><a href="{{ crumb.href }}">{{ crumb.text }}</a></li>{% endfor %}
+      </ol>
+    </div>
+  </div>
+  <div class="container-fluid">
+    <div class="nav nav-tabs mb-3" role="tablist" aria-label="{{ heading_title }}">
+      {% for tab in ['settings', 'version'] %}
+        <button type="button" class="nav-link{% if loop.first %} active{% endif %}" id="tab-{{ tab }}" data-bs-toggle="tab" data-bs-target="#exchange-{{ tab }}" role="tab" aria-controls="exchange-{{ tab }}" aria-selected="{{ loop.first ? 'true' : 'false' }}">{{ _context['tab_' ~ tab] }}</button>
+      {% endfor %}
+    </div>
+    <div class="tab-content">
+      <section class="tab-pane active" id="exchange-settings" role="tabpanel" aria-labelledby="tab-settings">
+        <div class="alert alert-info"><i class="fa-solid fa-circle-info" aria-hidden="true"></i> {{ text_stage }}</div>
+        <div class="row g-3">
+          <div class="col-xl-5">
+            <form id="form-exchange" class="card" action="{{ save }}" method="post" data-oc-toggle="ajax">
+              <div class="card-body">
+                {% if not can_modify %}<p class="text-muted">{{ text_readonly }}</p>{% endif %}
+                <fieldset{% if not can_modify %} disabled{% endif %}>
+                  <div class="form-check form-switch form-switch-lg mb-3">
+                    <input type="hidden" name="status" value="0"/>
+                    <input type="checkbox" class="form-check-input" role="switch" id="input-status" name="status" value="1"{% if settings.status %} checked{% endif %}/>
+                    <label for="input-status" class="form-check-label fw-semibold">{{ entry_status }}</label>
+                    <div id="error-status" class="invalid-feedback"></div>
+                  </div>
+                  <h2 class="h5">{{ text_retention }}</h2>
+                  <p class="text-muted">{{ text_scope }}</p>
+                  {% for key, max in max_days %}
+                    {% set id = key|replace({'_': '-'}) %}
+                    <div class="row mb-3 align-items-center">
+                      <label for="input-{{ id }}" class="col-sm-6 col-form-label">{{ _context['entry_' ~ key] }}</label>
+                      <div class="col-sm-6">
+                        <div class="input-group">
+                          <input type="number" required min="1" max="{{ max }}" name="{{ key }}" id="input-{{ id }}" value="{{ settings[key]|e }}" class="form-control" aria-describedby="unit-{{ id }} error-{{ id }}"/>
+                          <span class="input-group-text" id="unit-{{ id }}">{{ text_days }}</span>
+                        </div>
+                        <div id="error-{{ id }}" class="invalid-feedback"></div>
+                      </div>
+                    </div>
+                  {% endfor %}
+                </fieldset>
+                {% if can_modify %}
+                  <button type="submit" class="btn btn-primary"><i class="fa-solid fa-floppy-disk" aria-hidden="true"></i> {{ button_save }}</button>
+                {% endif %}
+              </div>
+            </form>
+          </div>
+          <div class="col-xl-7">
+            <div class="card">
+              <h2 class="card-header h5"><i class="fa-solid fa-server" aria-hidden="true"></i> {{ text_environment }}</h2>
+              <div class="table-responsive">
+                <table class="table table-striped align-middle mb-0">
+                  <thead>
+                    <tr><th scope="col">{{ column_check }}</th><th scope="col">{{ column_value }}</th><th scope="col">{{ column_status }}</th></tr>
+                  </thead>
+                  <tbody>
+                    {% set colors = {'ok': 'success', 'warning': 'warning', 'error': 'danger'} %}
+                    {% for item in environment %}
+                      <tr>
+                        <th scope="row">{{ _context['check_' ~ item.key] }}</th>
+                        <td class="text-break">
+                          {{ item.value|e }}
+                          {% if item.status != 'ok' %}
+                            <div class="form-text">{{ _context['help_' ~ item.key ~ '_' ~ item.status] }}</div>
+                          {% endif %}
+                        </td>
+                        <td><span class="badge text-bg-{{ colors[item.status] }}">{{ _context['status_' ~ item.status] }}</span></td>
+                      </tr>
+                    {% endfor %}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+      <section class="tab-pane" id="exchange-version" role="tabpanel" aria-labelledby="tab-version">
+        <div class="card card-body">{{ version_panel }}</div>
+      </section>
+    </div>
+  </div>
+</div>
+{{ footer }}

@@ -1,0 +1,240 @@
+"""Windows integration test. Run from the package directory with a local MariaDB bin path."""
+import html
+from http.cookiejar import CookieJar
+import json
+from pathlib import Path
+import re
+import secrets
+import socket
+from statistics import median
+import subprocess as sp
+import sys
+import tempfile
+import time
+import urllib.request as http
+from urllib.error import HTTPError
+from urllib.parse import urlencode
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+BIN = Path(sys.argv[1]).resolve()
+PHP = ['php', '-d', 'extension=zip', '-d', 'memory_limit=128M']
+if len(sys.argv) > 2:
+    php_dir = Path(sys.argv[2]).resolve()
+    PHP = [php_dir / 'php.exe', '-n', '-d', 'extension_dir=' + str(php_dir / 'ext'), '-d', 'memory_limit=128M']
+    for ext in ('mbstring', 'mysqli', 'gd', 'openssl', 'curl', 'fileinfo', 'zip'):
+        if (php_dir / 'ext' / ('php_' + ext + '.dll')).exists():
+            PHP.extend(['-d', 'extension=' + ext])
+ROUTE = 'extension/ocn_exchange/module/exchange'
+SECRET = secrets.token_hex(9)
+DBKEY = secrets.token_hex(14)
+
+
+def port():
+    with socket.socket() as sock:
+        sock.bind(('127.0.0.1', 0))
+        return sock.getsockname()[1]
+
+
+def run(args, **options):
+    result = sp.run(args, capture_output=True, **options)
+    output = (result.stdout + result.stderr).decode('utf8', 'replace')
+    if result.returncode:
+        raise RuntimeError(output.replace(SECRET, '*').replace(DBKEY, '*')[:700])
+    return output.strip()
+
+
+def test(tmp):
+    archive = tmp / 'core.zip'
+    run(['git', '-C', ROOT.parent.parent, 'archive', '--format=zip', '-o', archive, '4.1.0.4', 'upload'])
+    with zipfile.ZipFile(archive) as z:
+        z.extractall(tmp)
+    web = tmp / 'upload'
+    for directory in (web, web / 'admin'):
+        (directory / 'config.php').touch(exist_ok=False)
+
+    dbdir = tmp / 'db'
+    dbport = port()
+    run([BIN / 'mariadb-install-db.exe', '--datadir=' + str(dbdir), '--password=' + DBKEY], cwd=tmp)
+    db = sp.Popen([BIN / 'mariadbd.exe', '--no-defaults', '--datadir=' + str(dbdir),
+                   '--bind-address=127.0.0.1', '--port=' + str(dbport), '--console'],
+                  cwd=tmp, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
+    client = [BIN / 'mariadb.exe', '--no-defaults', '-h127.0.0.1', '-P' + str(dbport), '-uroot',
+              '-p' + DBKEY, '-BN', '--default-character-set=utf8mb4']
+
+    def sql(statement):
+        return run(client + ['-e', statement], cwd=tmp)
+
+    server = None
+    try:
+        for _ in range(60):
+            if db.poll() is not None:
+                raise RuntimeError('Test database stopped')
+            try:
+                if Path(sql('SELECT @@datadir')).resolve() == dbdir.resolve():
+                    break
+            except RuntimeError:
+                time.sleep(.2)
+        else:
+            raise RuntimeError('Cannot verify isolated datadir')
+        sql('CREATE DATABASE exchange_lab CHARACTER SET utf8mb4')
+        client.append('exchange_lab')
+        addr = '127.0.0.1:' + str(port())
+        base = 'http://' + addr + '/'
+        result = run(PHP + ['cli_install.php', 'install', '--username', 'tester', '--password', SECRET,
+                            '--email', 'test@example.invalid', '--http_server', base, '--db_hostname', '127.0.0.1',
+                            '--db_port', str(dbport), '--db_username', 'root', '--db_password', DBKEY,
+                            '--db_database', 'exchange_lab', '--db_prefix', 'oc_'], cwd=web / 'install')
+        if 'SUCCESS!' not in result:
+            raise RuntimeError(result.replace(SECRET, '*').replace(DBKEY, '*')[:500])
+        print('Clean install', sql('SELECT VERSION()'), 'PHP', run(PHP + ['-r', 'echo PHP_VERSION;']), flush=True)
+        server = sp.Popen(PHP + ['-S', addr, '-t', str(web)], cwd=web, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
+        time.sleep(.5)
+        assert server.poll() is None
+        exercise(base + 'admin/index.php?route=', sql)
+        for log in (web / 'system/storage/logs').glob('*.log'):
+            if log.stat().st_size:
+                raise RuntimeError('Check OpenCart log: ' + re.sub(r'\?.*', '', log.read_text(errors='replace')[:300]))
+    finally:
+        if server:
+            server.terminate()
+            server.wait()
+        if db.poll() is None:
+            try:
+                sql('SHUTDOWN')
+                db.wait(timeout=10)
+            except (RuntimeError, sp.TimeoutExpired):
+                db.terminate()
+                db.wait()
+
+
+def exercise(base, sql):
+    browser = http.build_opener(http.ProxyHandler({}), http.HTTPCookieProcessor(CookieJar()))
+    token = ''
+
+    def request(route, data=None):
+        url = base + route + token
+        headers = {}
+        if isinstance(data, Path):
+            boundary = secrets.token_hex()
+            headers['Content-Type'] = 'multipart/form-data; boundary=' + boundary
+            data = (f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{data.name}"\r\n'
+                    'Content-Type: application/zip\r\n\r\n').encode() + data.read_bytes() + f'\r\n--{boundary}--\r\n'.encode()
+        elif data is not None:
+            data = urlencode(data).encode()
+        with browser.open(http.Request(url, data, headers), timeout=20) as reply:
+            return reply.read().decode('utf-8')
+
+    def api(route, data=None, error=False):
+        raw = request(route, data)
+        try:
+            obj = json.loads(raw)
+        except ValueError:
+            raise RuntimeError(re.sub(r'[\w]{16,}', '*', raw[:450])) from None
+        assert bool(obj.get('error')) == error, str(obj.get('error'))
+        return obj
+
+    login = re.search(r'login_token=(\w+)', request('common/login'))[1]
+    target = api('common/login.login&login_token=' + login, dict(username='tester', password=SECRET))['redirect']
+    token = '&user_token=' + re.search(r'user_token=(\w+)', target)[1]
+
+    def upload(name, archive):
+        assert api('marketplace/installer.upload', archive)['success']
+        ident = int(sql("SELECT extension_install_id FROM oc_extension_install WHERE code='ocn_" + name + "'"))
+        route = 'marketplace/installer.install&extension_install_id=' + str(ident)
+        for _ in range(30):
+            obj = api(route)
+            if obj.get('success'):
+                return str(ident)
+            route = html.unescape(obj['next']).split('route=')[1].split('&user_token=')[0] + '&extension_install_id=' + str(ident)
+            if '&page=' in obj['next']:
+                route += '&page=' + str(int(obj['next'].split('&page=')[1]))
+        raise RuntimeError('Too many installer steps')
+
+    def module(name, action):
+        assert api('extension/module.' + action + '&extension=ocn_' + name + '&code=' + name)['success']
+
+    def bench(label, route):
+        samples = []
+        for i in range(22):
+            if i == 2:
+                before = int(sql("SHOW GLOBAL STATUS LIKE 'Questions'").split()[-1])
+            start = time.perf_counter()
+            page = request(route)
+            assert 'common/logout' in page and 'Fatal error' not in page
+            if i >= 2:
+                samples.append((time.perf_counter() - start) * 1000)
+        queries = int(sql("SHOW GLOBAL STATUS LIKE 'Questions'").split()[-1]) - before - 1
+        print(label, 'median %.1f ms p95 %.1f ms SQL %.1f' % (median(samples), sorted(samples)[18], queries / 20), flush=True)
+        return page
+
+    bench('core', 'common/dashboard')
+    ident = upload('exchange', ROOT / 'dist/ocn_exchange.ocmod.zip')
+    module('exchange', 'install')
+    page = bench('exchange', 'common/dashboard')
+    assert 'menu-ocn' in page and ROUTE in page
+    page = bench('settings', ROUTE)
+    assert 'file_days' in page and 'InnoDB' in page and 'SimpleXLSX' in page
+    assert 'Retention periods' in page and 'Server checks' in page
+    assert '1.0.0-alpha.2' in page and '4.1.0.4' in page
+    assert 'text-bg-danger' not in page
+    assert 'file_days' in request(ROUTE) and 'form-exchange' not in request(ROUTE + '.uninstall')
+    assert sql("SELECT COUNT(*) FROM oc_event WHERE code='ocn_exchange_ocn_menu'") == '1'
+    settings = dict(status=1, file_days=7, report_days=60, snapshot_days=21)
+    assert api(ROUTE + '.save', settings)['success']
+    assert 'file_days' in api(ROUTE + '.save', dict(settings, file_days=31), True)['error']
+    api(ROUTE + '.save', None, True)
+    assert 'value="7"' in request(ROUTE)
+    sql("INSERT INTO oc_user_group SET user_group_id=99, name='Lab', permission='{}'")
+    sql("UPDATE oc_user SET user_group_id=99 WHERE user_id=1")
+    for route, data in [(ROUTE, None), (ROUTE + '.save', dict(settings, file_days=8))]:
+        try:
+            request(route, data)
+            raise AssertionError('Missing permission check')
+        except HTTPError as error:
+            assert error.code == 401
+    assert ROUTE not in request('common/dashboard')
+    sql("UPDATE oc_user_group SET permission='" + json.dumps(dict(access=[ROUTE], modify=[])) + "' WHERE user_group_id=99")
+    assert '<fieldset disabled' in request(ROUTE)
+    api(ROUTE + '.save', dict(settings, file_days=9), True)
+    sql("UPDATE oc_user SET user_group_id=1 WHERE user_id=1")
+    assert sql("SELECT value FROM oc_setting WHERE `key`='module_exchange_file_days'") == '7'
+    print('Settings and permissions OK', flush=True)
+    slider = upload('slider', ROOT.parent / 'slider/dist/ocn_slider.ocmod.zip')
+    module('slider', 'install')
+    page = bench('both', 'common/dashboard')
+    assert page.count('id="menu-ocn"') == 1 and ROUTE in page and 'extension/ocn_slider/module/slider' in page
+    bench('settings with slider', ROUTE)
+    sql("INSERT INTO oc_ocn_settings_history (package,scope,category,author,created,payload) VALUES "
+        "('ocn_slider','lab','test','fixture',NOW(),'{}'),('ocn_exchange','lab','test','fixture',NOW(),'{}')")
+    module('exchange', 'uninstall')
+    assert sql("SELECT package FROM oc_ocn_settings_history WHERE scope='lab'") == 'ocn_slider'
+    assert sql("SELECT COUNT(*) FROM oc_setting WHERE code='module_exchange'") == '0'
+    assert sql("SELECT COUNT(*) FROM oc_event WHERE code='ocn_exchange_ocn_menu'") == '0'
+    assert sql("SELECT COUNT(*) FROM oc_user_group WHERE permission LIKE '%ocn_exchange%'") == '0'
+    assert api('marketplace/installer.uninstall&extension_install_id=' + ident)['success']
+    page = request('common/dashboard')
+    assert ROUTE not in page and 'extension/ocn_slider/module/slider' in page
+    assert api('marketplace/installer.install&extension_install_id=' + ident)['next']
+    assert api('marketplace/installer.xml&extension_install_id=' + ident)['success']
+    module('exchange', 'install')
+    assert sql("SELECT value FROM oc_setting WHERE `key`='module_exchange_file_days'") == '1'
+    module('slider', 'uninstall')
+    assert api('marketplace/installer.uninstall&extension_install_id=' + slider)['success']
+    assert 'form-exchange' in request(ROUTE)
+    assert sql("SELECT COUNT(*) FROM oc_event WHERE code='ocn_exchange_ocn_menu'") == '1'
+    print('Uninstall, reinstall and coexistence OK')
+    upload('language_russian', ROOT.parent / 'language/dist/ocn_language_russian.ocmod.zip')
+    assert api('extension/language.install&extension=ocn_language_russian&code=russian')['success']
+    api('common/language.save', dict(code='ru-ru'))
+    page = request(ROUTE)
+    assert 'Сроки хранения' in page and 'Проверка сервера' in page and 'Импорт и экспорт' in page
+    assert 'сохранены' in api(ROUTE + '.save', settings)['success']
+    print('RU and EN OK')
+
+
+if __name__ == '__main__':
+    if not __debug__:
+        raise RuntimeError('Assertions required')
+    with tempfile.TemporaryDirectory(prefix='ocnx-') as location:
+        test(Path(location))

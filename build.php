@@ -16,6 +16,10 @@ if ($package['code'] !== 'ocn_exchange' || $kit['package'] !== $package['code'] 
 	throw new RuntimeException('Invalid package');
 }
 $files = ['install.json', 'system/library/kit/kit.json'];
+foreach (['controller/module', 'model/module', 'language/ru-ru/module', 'language/en-gb/module'] as $dir) {
+	$files[] = 'admin/' . $dir . '/exchange.php';
+}
+$files[] = 'admin/view/template/module/exchange.twig';
 foreach ($kit['files'] as $name => $hash) {
 	if (hash('sha256', str_replace("\r\n", "\n", file_get_contents($root . $name))) !== $hash) {
 		throw new RuntimeException("Kit mismatch: $name");
