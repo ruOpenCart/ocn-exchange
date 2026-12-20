@@ -137,6 +137,9 @@ class Export extends \Opencart\System\Engine\Controller {
 		}
 		$header = [];
 		foreach ($columns as $column) {
+			if ($column === 'category' && !$this->user->hasPermission('access', 'catalog/category')) {
+				throw new \DomainException('error_permission');
+			}
 			if (!in_array($column, $allowed, true) || isset($header[$column])) {
 				throw new \DomainException('error_export_options');
 			}

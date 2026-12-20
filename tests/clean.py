@@ -22,6 +22,13 @@ PLATFORM = next((p.split('=', 1)[1] for p in sys.argv if p.startswith('--matrix=
 if PLATFORM:
     assert PLATFORM in ('core', 'ai', 're')
     sys.argv.remove('--matrix=' + PLATFORM)
+CALC = next((p for p in sys.argv if p.startswith('--calc=')), '')
+if CALC:
+    sys.argv.remove(CALC)
+    CALC = Path(CALC.split('=', 1)[1]).resolve()
+ACCEPTANCE = '--acceptance' in sys.argv
+if ACCEPTANCE:
+    sys.argv.remove('--acceptance')
 CATALOG = '--catalog' in sys.argv
 if CATALOG:
     sys.argv.remove('--catalog')
@@ -97,7 +104,7 @@ def test(tmp):
             raise RuntimeError('Cannot verify isolated datadir')
         sql('CREATE DATABASE exchange_lab CHARACTER SET utf8mb4')
         client.append('exchange_lab')
-        http_port = 4140 if DEMO else {'ai': 4142, 're': 4143}.get(PLATFORM, 4141)
+        http_port = 4140 if DEMO else 4144 if ACCEPTANCE else 4145 if CALC else {'ai': 4142, 're': 4143}.get(PLATFORM, 4141)
         addr = '127.0.0.1:' + str(http_port)
         with socket.socket() as probe:
             probe.bind(('127.0.0.1', http_port))
@@ -127,15 +134,17 @@ if (str_starts_with($_GET['route'] ?? '', 'extension/ocn_exchange/')) {
             counters = (ctypes.c_size_t * 12)()
             assert ctypes.windll.psapi.GetProcessMemoryInfo(ctypes.c_void_p(int(server._handle)), counters, ctypes.sizeof(counters))
             print('Server peak working set %.1f MiB' % (counters[8 // ctypes.sizeof(ctypes.c_size_t)] / 1048576), flush=True)
-        expected = 0
+        expected = []
         for log in (web / 'system/storage/logs').glob('*.log'):
             for line in log.read_text(errors='replace').splitlines():
-                if not DEMO and not PLATFORM and re.search(r'OCN Exchange operation step: Exception mysqli\.php:\d+', line):
-                    expected += 1  # operation_test.journal_failure deliberately raises one DB error.
+                injected = re.search(r'OCN Exchange (step|import upload|operation step): Exception mysqli\.php:\d+', line)
+                if injected:
+                    expected.append(injected[1])
                 elif line.strip():
                     raise RuntimeError('Check OpenCart log: ' + re.sub(r'\?.*', '', line[:300]))
-        if not DEMO and not CATALOG and not PLATFORM:
-            assert expected == 1, 'Expected exactly one injected journal failure'
+        allowed = ['step', 'import upload', 'operation step'] if ACCEPTANCE else (
+            [] if DEMO or CATALOG or PLATFORM or CALC else ['operation step'])
+        assert sorted(expected) == sorted(allowed), ('Unexpected SQL failures', expected)
     finally:
         if server:
             server.terminate()
@@ -264,6 +273,16 @@ def exercise(base, sql, peaks):
     sql("UPDATE oc_user SET user_group_id=1 WHERE user_id=1")
     assert sql("SELECT value FROM oc_setting WHERE `key`='module_exchange_file_days'") == '7'
     print('Settings and permissions OK', flush=True)
+    if CALC:
+        from calc_test import cases as calc
+        calc(api, sql, browser, base, token, CALC)
+        return
+    if ACCEPTANCE:
+        from multistore_test import cases as stores
+        from storage_test import cases as storage
+        stores(api, sql, browser, base, token)
+        storage(api, sql)
+        return
     from catalog_test import cases
     if CATALOG:
         cases(api, sql, peaks, browser, base, token)

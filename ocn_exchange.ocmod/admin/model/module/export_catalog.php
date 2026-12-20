@@ -10,7 +10,7 @@ class ExportCatalog extends \Opencart\System\Engine\Model {
 
 		$languages = $this->choices('SELECT language_id AS id, name FROM ' . DB_PREFIX . 'language ORDER BY sort_order, name');
 		$manufacturers = $this->choices('SELECT manufacturer_id AS id, name FROM ' . DB_PREFIX . 'manufacturer ORDER BY name, manufacturer_id');
-		$categories = $this->choices("SELECT cp.category_id AS id, GROUP_CONCAT(cd.name ORDER BY cp.level SEPARATOR ' > ') AS name"
+		$categories = !$this->user->hasPermission('access', 'catalog/category') ? [] : $this->choices("SELECT cp.category_id AS id, GROUP_CONCAT(cd.name ORDER BY cp.level SEPARATOR ' > ') AS name"
 			. ' FROM ' . DB_PREFIX . 'category_path cp JOIN ' . DB_PREFIX . 'category_description cd'
 			. ' ON cd.category_id = cp.path_id AND cd.language_id = ' . $language_id
 			. ' GROUP BY cp.category_id ORDER BY name, cp.category_id');
@@ -44,7 +44,8 @@ class ExportCatalog extends \Opencart\System\Engine\Model {
 			$sql .= ' AND p.product_id IN (' . implode(',', array_map('intval', $filters['ids'])) . ')';
 		}
 		if ($filters['category_id']) {
-			$sql .= ' AND p.product_id IN (SELECT pc.product_id FROM ' . DB_PREFIX . 'product_to_category pc';
+			$sql .= ' AND p.product_id IN (SELECT pc.product_id FROM ' . DB_PREFIX . 'product_to_category pc'
+				. ' JOIN ' . DB_PREFIX . 'category_to_store cts ON cts.category_id=pc.category_id AND cts.store_id=' . (int)$filters['store_id'];
 			if ($filters['subcategories']) {
 				$sql .= ' JOIN ' . DB_PREFIX . 'category_path cp ON cp.category_id = pc.category_id WHERE cp.path_id = ';
 			} else {
@@ -107,6 +108,7 @@ class ExportCatalog extends \Opencart\System\Engine\Model {
 
 		$categories = [];
 		$sql = 'SELECT pc.product_id, cd.name FROM ' . DB_PREFIX . 'product_to_category pc'
+			. ' JOIN ' . DB_PREFIX . 'category_to_store cts ON cts.category_id=pc.category_id AND cts.store_id=' . (int)$filters['store_id']
 			. ' JOIN ' . DB_PREFIX . 'category_description cd ON cd.category_id = pc.category_id'
 			. ' AND cd.language_id = ' . (int)$filters['language_id']
 			. ' WHERE pc.product_id IN (' . $ids . ') ORDER BY pc.product_id, cd.name, pc.category_id';

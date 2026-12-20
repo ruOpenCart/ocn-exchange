@@ -67,7 +67,9 @@ class ExportJob extends \Opencart\System\Engine\Model {
 		}
 		$row['config'] = json_decode($row['config'], true, flags: JSON_THROW_ON_ERROR);
 		$row['config']['filters']['entity'] ??= 'products';
-		if ($row['config']['filters']['entity'] === 'categories' && !$this->user->hasPermission('access', 'catalog/category')) {
+		$categories = $row['config']['filters']['entity'] === 'categories'
+			|| !empty($row['config']['filters']['category_id']) || isset($row['config']['options']['header']['category']);
+		if ($categories && !$this->user->hasPermission('access', 'catalog/category')) {
 			throw new \DomainException('error_permission');
 		}
 		$store = (int)$row['config']['filters']['store_id'];
@@ -188,20 +190,7 @@ class ExportJob extends \Opencart\System\Engine\Model {
 		}, array_keys($options['header']));
 		$writer = $options['format'] === 'xlsx' ? new Xlsx() :
 			new Csv($options['delimiter'] === 'tab' ? "\t" : $options['delimiter'], 'UTF-8', $options['decimal']);
-		$path = tempnam(sys_get_temp_dir(), 'ocnx');
-		if (!$path) {
-			throw new \RuntimeException('Temporary storage unavailable');
-		}
-		try {
-			$writer->write($path, $types, $data, $first ? array_values($options['header']) : []);
-			$content = file_get_contents($path);
-			if (!$content) {
-				throw new \RuntimeException('File creation failed');
-			}
-			return $content;
-		} finally {
-			unlink($path);
-		}
+		return $writer->render($types, $data, $first ? array_values($options['header']) : []);
 	}
 
 	public function download(string $id): void {

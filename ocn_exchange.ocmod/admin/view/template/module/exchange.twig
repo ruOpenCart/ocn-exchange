@@ -43,7 +43,7 @@
                   </div>
                   <div class="card-body row g-3">
                     {% for key, list in {'store': 'stores', 'language': 'languages', 'category': 'categories', 'manufacturer': 'manufacturers'} %}
-                      <div class="col-sm-6"{% if key == 'manufacturer' %} data-products{% endif %}>
+                      <div class="col-sm-6"{% if key == 'category' and not can_categories %} hidden{% endif %}{% if key == 'manufacturer' %} data-products{% endif %}>
                         <label class="form-label" for="exchange-{{ key }}">{{ key in ['store', 'language'] ? _context['entry_' ~ key] : _context['column_' ~ key] }}</label>
                         <select class="form-select" id="exchange-{{ key }}" name="{{ key }}_id">
                           {% if key in ['category', 'manufacturer'] %}<option value="0">{{ text_all }}</option>{% endif %}
@@ -113,7 +113,7 @@
                   {% for entity, keys in {'products': ['product_id','sku','model','name','price','quantity','status','manufacturer','category','subtract','stock_status_id','date_modified'], 'categories': ['category_id','category_path','name','parent_id','parent_path','status']} %}
                   {% if entity == 'categories' %}<template data-category-columns>{% endif %}
                   <ul class="list-group list-group-flush" data-columns>
-                    {% for key in keys %}
+                    {% for key in keys|filter(key => key != 'category' or can_categories) %}
                       {% set title = _context['column_' ~ key] %}
                       <li class="list-group-item d-flex align-items-center gap-2 py-1">
                         {% if loop.first %}<input type="hidden" name="columns[]" value="{{ key }}"/>{% endif %}

@@ -17,11 +17,41 @@ final class Csv implements Table {
 			throw new \RuntimeException('Cannot create CSV');
 		}
 		try {
-			if (fwrite($file, "\xEF\xBB\xBF") !== 3) {
-				throw new \RuntimeException('Cannot write BOM');
+			$this->encode($file, $types, $rows, $header);
+			if (!fflush($file)) {
+				throw new \RuntimeException('Cannot flush CSV');
 			}
-			if ($header && fputcsv($file, $header, $this->delimiter, '"', '', "\r\n") === false) {
-				throw new \RuntimeException('Cannot write CSV header');
+		} finally {
+			fclose($file);
+		}
+	}
+
+	/** Only a single bounded export page. Reports still stream directly to the client. */
+	public function render(array $types, iterable $rows, array $header = []): string {
+		$file = fopen('php://memory', 'w+b');
+		try {
+			$this->encode($file, $types, $rows, $header);
+			$size = ftell($file);
+			rewind($file);
+			$content = stream_get_contents($file);
+			if ($content === false || strlen($content) !== $size) {
+				throw new \RuntimeException('Cannot render CSV');
+			}
+			return $content;
+		} finally {
+			fclose($file);
+		}
+	}
+
+	private function encode($file, array $types, iterable $rows, array $header): void {
+		if (fwrite($file, "\xEF\xBB\xBF") !== 3) {
+			throw new \RuntimeException('Cannot write BOM');
+		}
+		// fputcsv can return a positive but truncated byte count on a full target.
+		$buffer = fopen('php://memory', 'w+b');
+		try {
+			if ($header) {
+				$this->line($file, $buffer, $header);
 			}
 			foreach (checkedRows($types, $rows) as $row) {
 				foreach ($row as $i => $value) {
@@ -31,12 +61,19 @@ final class Csv implements Table {
 						$row[$i] = str_replace('.', $this->decimal, $value);
 					}
 				}
-				if (fputcsv($file, $row, $this->delimiter, '"', '', "\r\n") === false) {
-					throw new \RuntimeException('Cannot write CSV');
-				}
+				$this->line($file, $buffer, $row);
 			}
 		} finally {
-			fclose($file);
+			fclose($buffer);
+		}
+	}
+
+	private function line($file, $buffer, array $row): void {
+		rewind($buffer);
+		$size = fputcsv($buffer, $row, $this->delimiter, '"', '', "\r\n");
+		rewind($buffer);
+		if (!$size || fwrite($file, fread($buffer, $size)) !== $size) {
+			throw new \RuntimeException('Incomplete CSV write');
 		}
 	}
 

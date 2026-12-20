@@ -2,7 +2,7 @@
   "name": "OCN: Import and Export",
   "description": "Catalog import and export in XLSX and CSV",
   "code": "ocn_exchange",
-  "version": "1.0.0-rc.1",
+  "version": "1.0.0-rc.2",
   "author": "OCN",
   "link": "",
   "compatibility": {"opencart_min": "4.1.0.4", "opencart_tested": ["4.1.0.4"], "php_min": "8.1"},

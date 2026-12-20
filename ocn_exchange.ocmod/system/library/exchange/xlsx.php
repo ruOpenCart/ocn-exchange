@@ -9,6 +9,13 @@ use Ocn\Exchange\Deps\SimpleXLSXGen;
 // Reading is restricted to trusted test fixtures. No upload endpoint.
 final class Xlsx implements Table {
 	public function write(string $path, array $types, iterable $rows, array $header = []): void {
+		$content = $this->render($types, $rows, $header);
+		if (file_put_contents($path, $content) !== strlen($content)) {
+			throw new \RuntimeException('Incomplete XLSX write');
+		}
+	}
+
+	public function render(array $types, iterable $rows, array $header = []): string {
 		require_once __DIR__ . '/deps/SimpleXLSXGen.php';
 		$data = $header ? [array_map([SimpleXLSXGen::class, 'raw'], $header)] : [];
 		foreach (checkedRows($types, $rows) as $row) {
@@ -23,9 +30,12 @@ final class Xlsx implements Table {
 			}
 			$data[] = $row;
 		}
-		if (!SimpleXLSXGen::fromArray($data)->saveAs($path)) {
-			throw new \RuntimeException('Cannot write XLSX');
+		// The library's saveAs() does not propagate a short write. Build the bounded workbook in memory.
+		$content = (string)SimpleXLSXGen::fromArray($data);
+		if ($content === '') {
+			throw new \RuntimeException('Cannot generate XLSX');
 		}
+		return $content;
 	}
 
 	public function read(string $path): \Generator {
