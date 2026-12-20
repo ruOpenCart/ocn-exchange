@@ -46,6 +46,8 @@
 
 Использовать [условия чистого стенда](../README.md#проверка-на-чистом-opencart). Команды выполняются из каталога Exchange. Для Calc нужен каталог program с soffice.com и встроенным python.exe LibreOffice. Тест поднимает отдельный экземпляр через локальный именованный канал, отключает макросы и обновление внешних ссылок. Подставьте путь к своей копии.
 
+В командах PowerShell задайте `MARIADB_BIN` для каталога bin MariaDB и `PHP81_DIR` для каталога PHP 8.1. Для проверки Calc задайте `LIBREOFFICE_PROGRAM` для каталога program.
+
 ```powershell
 php -d extension=zip build.php
 php -d extension=zip tests/short_write.php --zip

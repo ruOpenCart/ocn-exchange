@@ -57,6 +57,8 @@ Windows, MariaDB 10.11.15, PHP CLI Server, лимит PHP 128 МиБ. Созда
 
 Для повторения из репозитория Exchange нужны PHP с ZIP, локальные зависимости Composer, Python, MariaDB, Git с историей обеих бет и тегом ядра в родительском репозитории, архивы темы и RE в их dist.
 
+Задайте переменные окружения `MARIADB_BIN` для каталога bin MariaDB и `PHP81_DIR` для каталога PHP 8.1.
+
 ```powershell
 php -d extension=zip build.php
 php -d extension=zip tests/roundtrip.php --zip
