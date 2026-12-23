@@ -1,4 +1,6 @@
-# OCN Exchange
+# <img src="images/icon.png" width="40" height="40" align="absmiddle" alt=""> OCN Exchange
+
+![OCN — Импорт и экспорт для OpenCart 4.1](images/banner.png)
 
 **1.0.0** · OpenCart 4.1.0.4 · PHP 8.1+ · RU / EN
 
