@@ -1,4 +1,4 @@
-"""Windows integration test. Run from the package directory with a local MariaDB bin path."""
+"""Windows integration test. Run from the package directory with a local MariaDB or MySQL 8 bin path."""
 import html
 from getpass import getpass
 from http.cookiejar import CookieJar
@@ -29,6 +29,11 @@ if CALC:
 ACCEPTANCE = '--acceptance' in sys.argv
 if ACCEPTANCE:
     sys.argv.remove('--acceptance')
+SCOPE = '--scope' in sys.argv
+UPDATER = '--updater' in sys.argv
+for option in ('--scope', '--updater'):
+    if option in sys.argv:
+        sys.argv.remove(option)
 DETAILS = '--details' in sys.argv
 if DETAILS:
     sys.argv.remove('--details')
@@ -83,12 +88,24 @@ def test(tmp):
 
     dbdir = tmp / 'db'
     dbport = port()
-    run([BIN / 'mariadb-install-db.exe', '--datadir=' + str(dbdir), '--password=' + DBKEY], cwd=tmp)
-    db = sp.Popen([BIN / 'mariadbd.exe', '--no-defaults', '--datadir=' + str(dbdir),
-                   '--bind-address=127.0.0.1', '--port=' + str(dbport), '--console'],
+    mysql = not (BIN / 'mariadbd.exe').exists()
+    if mysql:
+        binary = BIN / 'mysqld.exe'
+        server_args = [binary, '--no-defaults', '--basedir=' + str(BIN.parent), '--datadir=' + str(dbdir)]
+        run(server_args + ['--initialize-insecure'], cwd=tmp)
+        init = tmp / 'init.sql'
+        init.write_text("ALTER USER 'root'@'localhost' IDENTIFIED BY '" + DBKEY + "';")
+        server_args += ['--mysqlx=OFF', '--init-file=' + str(init), '--secure-file-priv=NULL']
+        options = tmp / 'client.ini'
+        options.write_text('[client]\npassword=' + DBKEY + '\n')
+        client = [BIN / 'mysql.exe', '--defaults-file=' + str(options)]
+    else:
+        run([BIN / 'mariadb-install-db.exe', '--datadir=' + str(dbdir), '--password=' + DBKEY], cwd=tmp)
+        server_args = [BIN / 'mariadbd.exe', '--no-defaults', '--datadir=' + str(dbdir)]
+        client = [BIN / 'mariadb.exe', '--no-defaults', '-p' + DBKEY]
+    db = sp.Popen(server_args + ['--bind-address=127.0.0.1', '--port=' + str(dbport), '--console'],
                   cwd=tmp, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
-    client = [BIN / 'mariadb.exe', '--no-defaults', '-h127.0.0.1', '-P' + str(dbport), '-uroot',
-              '-p' + DBKEY, '-BN', '--default-character-set=utf8mb4']
+    client += ['-h127.0.0.1', '-P' + str(dbport), '-uroot', '-BN', '--default-character-set=utf8mb4']
 
     def sql(statement):
         return run(client + ['-e', statement], cwd=tmp)
@@ -107,7 +124,7 @@ def test(tmp):
             raise RuntimeError('Cannot verify isolated datadir')
         sql('CREATE DATABASE exchange_lab CHARACTER SET utf8mb4')
         client.append('exchange_lab')
-        http_port = 4140 if DEMO else 4144 if ACCEPTANCE else 4145 if DETAILS or CALC else {'ai': 4142, 're': 4143, 'all': 4146}.get(PLATFORM, 4141)
+        http_port = 4140 if DEMO else port() if SCOPE or UPDATER or mysql else 4144 if ACCEPTANCE else 4145 if DETAILS or CALC else {'ai': 4142, 're': 4143, 'all': 4146}.get(PLATFORM, 4141)
         addr = '127.0.0.1:' + str(http_port)
         with socket.socket() as probe:
             probe.bind(('127.0.0.1', http_port))
@@ -146,7 +163,7 @@ if (str_starts_with($_GET['route'] ?? '', 'extension/ocn_exchange/')) {
                 elif line.strip():
                     raise RuntimeError('Check OpenCart log: ' + re.sub(r'\?.*', '', line[:300]))
         allowed = ['step', 'import upload', 'operation step'] if ACCEPTANCE else (
-            [] if DEMO or DETAILS or CATALOG or PLATFORM in ('core', 'ai', 're') or CALC else ['operation step'])
+            [] if DEMO or SCOPE or UPDATER or DETAILS or CATALOG or PLATFORM in ('core', 'ai', 're') or CALC else ['operation step'])
         assert sorted(expected) == sorted(allowed), ('Unexpected SQL failures', expected)
     finally:
         if server:
@@ -178,7 +195,9 @@ def exercise(base, sql, peaks):
                     'Content-Type: application/octet-stream\r\n\r\n').encode() + content + f'\r\n--{boundary}--\r\n'.encode()
         elif data is not None:
             data = urlencode(data, doseq=True).encode()
-        with browser.open(http.Request(url, data, headers), timeout=20) as reply:
+        # Installing a full language pack is a separate, long-running setup request.
+        timeout = 120 if route.startswith('extension/language.install&') else 20
+        with browser.open(http.Request(url, data, headers), timeout=timeout) as reply:
             return reply.read().decode('utf-8')
 
     def api(route, data=None, error=False):
@@ -235,6 +254,10 @@ def exercise(base, sql, peaks):
         input('Press Enter to stop and remove the temporary shop. ')
         return
 
+    if UPDATER:
+        from updater_test import cases as updater
+        updater(peaks, browser, base, token, api, request, sql, upload, module)
+        return
     if PLATFORM:
         from matrix import matrix
         matrix(PLATFORM, peaks, browser, base, token, api, request, sql, upload, module, bench)
@@ -280,6 +303,10 @@ def exercise(base, sql, peaks):
     sql("UPDATE oc_user SET user_group_id=1 WHERE user_id=1")
     assert sql("SELECT value FROM oc_setting WHERE `key`='module_exchange_file_days'") == '7'
     print('Settings and permissions OK', flush=True)
+    if SCOPE:
+        from scope_test import cases as scope
+        scope(api, sql, peaks, browser, base, token, upload)
+        return
     if DETAILS:
         from details_test import cases as details
         details(api, sql, peaks, browser, base, token)
