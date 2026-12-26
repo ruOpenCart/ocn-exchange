@@ -42,7 +42,7 @@ def matrix(platform, peaks, browser, base, token, api, request, sql, upload, mod
     manifest = json.loads((ROOT / 'ocn_exchange.ocmod/install.json').read_bytes())
     candidate = manifest['version']
     version = '1.0.1'
-    assert candidate == '1.1.0-beta.1' and version in manifest['ocn_schema']['from']
+    assert candidate == '1.1.0' and version in manifest['ocn_schema']['from']
     checksum = sha256(CANDIDATE.read_bytes()).hexdigest()
     print(platform, 'testing', candidate, checksum, flush=True)
     with zipfile.ZipFile(CANDIDATE) as archive:

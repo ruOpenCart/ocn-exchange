@@ -15,25 +15,19 @@ UPDATER = ROOT.parent / 'updater/dist/ocn_updater.ocmod.zip'
 
 
 def fixture(tmp):
-    # The release channel accepts only stable SemVer. Never publish this test ZIP.
-    check(ROOT, allow_prerelease=True)
-    path = tmp / CANDIDATE.name
-    with zipfile.ZipFile(CANDIDATE) as src:
-        version = json.loads(src.read('install.json'))['version']
-        assert version.split('-')[0] == TARGET
-        if version == TARGET:
-            path.write_bytes(CANDIDATE.read_bytes())
-        else:
-            with zipfile.ZipFile(path, 'w') as dst:
-                for item in src.infolist():
-                    data = src.read(item)
-                    if item.filename == 'install.json':
-                        assert data.count(version.encode()) == 1
-                        data = data.replace(version.encode(), TARGET.encode())
-                    dst.writestr(item, data)
-    checksum = sha256(path.read_bytes()).hexdigest()
-    print('Local release fixture', version, '=>', TARGET, checksum, flush=True)
-    return version, path, checksum
+    # Serve the exact frozen asset. Only the disposable copy is damaged for the negative test.
+    check(ROOT)
+    asset = ROOT / 'dist' / TARGET / CANDIDATE.name
+    data = asset.read_bytes()
+    assert data == CANDIDATE.read_bytes()
+    with zipfile.ZipFile(asset) as src:
+        assert json.loads(src.read('install.json'))['version'] == TARGET
+    checksum = sha256(data).hexdigest()
+    assert Path(str(asset) + '.sha256').read_text().split() == [checksum, asset.name]
+    path = tmp / asset.name
+    path.write_bytes(data)
+    print('Final ZIP', TARGET, checksum, flush=True)
+    return path, checksum
 
 
 def serve(tmp, version, path, checksum):
@@ -66,7 +60,7 @@ def cases(peaks, browser, base, token, api, request, sql, upload, module):
     web = tmp / 'upload'
     original = digest(web)
     old = baseline('1.0.1')
-    version, new, checksum = fixture(tmp)
+    new, checksum = fixture(tmp)
     assert sha256(UPDATER.read_bytes()).hexdigest() == Path(str(UPDATER) + '.sha256').read_text().split()[0]
     upload('exchange', old)
     module('exchange', 'install')
@@ -131,10 +125,9 @@ def cases(peaks, browser, base, token, api, request, sql, upload, module):
 
     try:
         source.write_bytes(original_php.replace(marker, marker + TRANSPORT.encode()))
-        if version != TARGET:
-            serve(tmp, version, CANDIDATE, sha256(CANDIDATE.read_bytes()).hexdigest())
-            assert 'data-action="preview"' not in row(post('refresh'))
-            assert json.loads(sql("SELECT report FROM oc_ocn_releases WHERE code='ocn_exchange'"))['error'] == 'missing'
+        serve(tmp, TARGET + '-beta.1', new, checksum)
+        assert 'data-action="preview"' not in row(post('refresh'))
+        assert json.loads(sql("SELECT report FROM oc_ocn_releases WHERE code='ocn_exchange'"))['error'] == 'missing'
         serve(tmp, TARGET, new, checksum)
         page = post('refresh')
         assert TARGET in row(page)
@@ -164,6 +157,7 @@ def cases(peaks, browser, base, token, api, request, sql, upload, module):
         installed(new, TARGET)
         assert sql('SELECT COUNT(*) FROM oc_ocn_exchange_details') == '1'
         assert sha256(new.read_bytes()).hexdigest() == checksum
+        assert new.read_bytes() == CANDIDATE.read_bytes() == (ROOT / 'dist' / TARGET / new.name).read_bytes()
     finally:
         source.write_bytes(original_php)
     assert original == digest(web)
