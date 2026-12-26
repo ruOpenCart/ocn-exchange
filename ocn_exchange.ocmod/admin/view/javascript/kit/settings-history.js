@@ -202,7 +202,11 @@
 
       const prompt = text['confirm' + action[0].toUpperCase() + action.slice(1)]
       const date = control?.closest('[data-history-backup]')?.dataset.date
-      if (prompt && !window.confirm(prompt.replace('%s', date || ''))) return
+      if (['clear', 'delete', 'deleteAll', 'restore', 'import'].includes(action)) {
+        if (!text.risk || !prompt) return notify(text.failed, 'danger')
+        if (!window.confirm(prompt.replace('%s', date || '') + '\n\n' + text.risk)) return
+        body.set('ocn_risk_ack', '1')
+      }
       busy = true
       for (const block of blocks) {
         block.inert = true

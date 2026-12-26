@@ -2,11 +2,16 @@
   "name": "OCN: Import and Export",
   "description": "Catalog import and export in XLSX and CSV",
   "code": "ocn_exchange",
-  "version": "1.0.0",
+  "version": "1.0.1",
+  "ocn_schema": {"format": 1, "from": ["1.0.0", "1.0.1-beta.1", "1.0.1-beta.2"], "tables": []},
   "author": "OCN",
-  "link": "",
+  "link": "https://github.com/ruOpenCart/ocn-exchange",
   "compatibility": {"opencart_min": "4.1.0.4", "opencart_tested": ["4.1.0.4"], "php_min": "8.1"},
   "ocn": {
+    "notice": {
+      "ru-ru": "Импорт может перезаписать цены, остатки и описания товаров.",
+      "en-gb": "Imports can overwrite prices, stock and product descriptions."
+    },
     "release": {
       "repository": "ruOpenCart/ocn-exchange",
       "asset": "ocn_exchange.ocmod.zip"

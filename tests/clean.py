@@ -20,7 +20,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 PLATFORM = next((p.split('=', 1)[1] for p in sys.argv if p.startswith('--matrix=')), '')
 if PLATFORM:
-    assert PLATFORM in ('core', 'ai', 're')
+    assert PLATFORM in ('core', 'ai', 're', 'all')
     sys.argv.remove('--matrix=' + PLATFORM)
 CALC = next((p for p in sys.argv if p.startswith('--calc=')), '')
 if CALC:
@@ -104,7 +104,7 @@ def test(tmp):
             raise RuntimeError('Cannot verify isolated datadir')
         sql('CREATE DATABASE exchange_lab CHARACTER SET utf8mb4')
         client.append('exchange_lab')
-        http_port = 4140 if DEMO else 4144 if ACCEPTANCE else 4145 if CALC else {'ai': 4142, 're': 4143}.get(PLATFORM, 4141)
+        http_port = 4140 if DEMO else 4144 if ACCEPTANCE else 4145 if CALC else {'ai': 4142, 're': 4143, 'all': 4146}.get(PLATFORM, 4141)
         addr = '127.0.0.1:' + str(http_port)
         with socket.socket() as probe:
             probe.bind(('127.0.0.1', http_port))
@@ -143,7 +143,7 @@ if (str_starts_with($_GET['route'] ?? '', 'extension/ocn_exchange/')) {
                 elif line.strip():
                     raise RuntimeError('Check OpenCart log: ' + re.sub(r'\?.*', '', line[:300]))
         allowed = ['step', 'import upload', 'operation step'] if ACCEPTANCE else (
-            [] if DEMO or CATALOG or PLATFORM or CALC else ['operation step'])
+            [] if DEMO or CATALOG or PLATFORM in ('core', 'ai', 're') or CALC else ['operation step'])
         assert sorted(expected) == sorted(allowed), ('Unexpected SQL failures', expected)
     finally:
         if server:
@@ -245,7 +245,7 @@ def exercise(base, sql, peaks):
     page = bench('settings', ROUTE)
     assert 'file_days' in page and 'InnoDB' in page and 'SimpleXLSX' in page
     assert 'Retention periods' in page and 'Server checks' in page
-    assert json.loads((ROOT / 'ocn_exchange.ocmod/install.json').read_text())['version'] in page and '4.1.0.4' in page
+    assert json.loads((ROOT / 'ocn_exchange.ocmod/install.json').read_bytes())['version'] in page and '4.1.0.4' in page
     assert 'text-bg-danger' not in page
     assert 'file_days' in request(ROUTE) and 'form-exchange' not in request(ROUTE + '.uninstall')
     assert sql("SELECT COUNT(*) FROM oc_event WHERE code='ocn_exchange_ocn_menu'") == '1'
@@ -264,8 +264,12 @@ def exercise(base, sql, peaks):
             assert error.code == 401
     assert ROUTE not in request('common/dashboard')
     sql("UPDATE oc_user_group SET permission='" + json.dumps(dict(access=[ROUTE], modify=[])) + "' WHERE user_group_id=99")
-    assert '<fieldset disabled' in request(ROUTE)
-    assert 'form-exchange-export' not in request(ROUTE)
+    readonly = html.unescape(request(ROUTE))
+    assert '<fieldset disabled' in readonly and 'form-exchange-export' not in readonly
+    for url in ('https://github.com/ruOpenCart/ocn-exchange', 'https://github.com/ruOpenCart/ocn-kit',
+                'https://opencart.name/build/exchange', 'https://opencart.name/projects/ocn/kit'):
+        assert f'href="{url}" target="_blank" rel="noopener noreferrer"' in readonly
+    api(ROUTE + '.release', dict(action='apply', version='1.0.1'), True)
     sql("UPDATE oc_user_group SET permission='" + json.dumps(dict(access=[ROUTE, 'extension/ocn_exchange/export'], modify=[])) + "' WHERE user_group_id=99")
     api('extension/ocn_exchange/export.count', dict(language_id=1), True)
     assert 'form-exchange-import' not in request(ROUTE)

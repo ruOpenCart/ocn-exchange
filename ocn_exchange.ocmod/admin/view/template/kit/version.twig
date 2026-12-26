@@ -1,64 +1,94 @@
 {# OCN kit: version, compatibility and updates of the package. #}
-<div class="ocn-version" data-ocn-version data-url="{{ url }}" data-checking="{{ text_checking|e('html_attr') }}" data-installing="{{ text_installing|e('html_attr') }}" data-empty="{{ text_no_releases|e('html_attr') }}"
-     data-failure="{{ error_check|e('html_attr') }}" data-confirm="{{ text_confirm|e('html_attr') }}" data-confirm-downgrade="{{ text_confirm_downgrade|e('html_attr') }}" data-limited="{{ text_limited|e('html_attr') }}"
+<div class="ocn-version" data-ocn-version data-unavailable="{{ text_unavailable|e('html_attr') }}" data-url="{{ url }}" data-checking="{{ text_checking|e('html_attr') }}" data-installing="{{ text_installing|e('html_attr') }}" data-empty="{{ text_no_releases|e('html_attr') }}"
+     data-risk="{{ text_update_risk|e('html_attr') }}" data-failure="{{ error_check|e('html_attr') }}" data-confirm="{{ text_confirm|e('html_attr') }}" data-confirm-downgrade="{{ text_confirm_downgrade|e('html_attr') }}" data-limited="{{ text_limited|e('html_attr') }}"
      data-installed="{{ text_installed|e('html_attr') }}" data-beta="{{ text_beta|e('html_attr') }}" data-stable="{{ text_stable|e('html_attr') }}" data-install="{{ button_install|e('html_attr') }}">
-  <table class="table table-bordered align-middle">
-    <tbody>
-      <tr>
-        <th scope="row" class="w-50">{{ text_package }}</th>
-        <td>{{ name }}</td>
-      </tr>
-      <tr>
-        <th scope="row">{{ text_product }}</th>
-        <td class="fw-semibold">{{ version }}{% if prerelease %} <span class="badge text-bg-warning">{{ text_prerelease }}</span>{% endif %}</td>
-      </tr>
-      {% if theme_version %}
-      <tr>
-        <th scope="row">{{ text_theme }}</th>
-        <td data-ocn-theme-version>{{ theme_version|e }}</td>
-      </tr>
-      {% endif %}
-      {% if kit_version %}
-      <tr>
-        <th scope="row">{{ text_kit }}</th>
-        <td>{{ kit_version }}</td>
-      </tr>
-      {% endif %}
-    </tbody>
-  </table>
-  {% set badge = {tested: 'success', ok: 'success', untested: 'warning', below: 'danger', unknown: 'secondary'} %}
-  <table class="table table-bordered align-middle">
-    <thead>
-      <tr><th scope="col"></th><th scope="col">{{ text_current }}</th><th scope="col">{{ text_minimum }}</th><th scope="col">{{ text_tested }}</th><th scope="col">{{ text_result }}</th></tr>
-    </thead>
-    <tbody>
-      <tr>
-        <th scope="row">{{ text_opencart }}</th>
-        <td>{{ check.opencart.current }}</td>
-        <td>{{ check.opencart.min ?: text_none }}</td>
-        <td>{{ check.opencart.tested ? check.opencart.tested|join(', ') : text_none }}</td>
-        <td><span class="badge text-bg-{{ badge[check.opencart.status] }}">{{ _context['text_status_' ~ check.opencart.status] }}</span></td>
-      </tr>
-      <tr>
-        <th scope="row">{{ text_php }}</th>
-        <td>{{ check.php.current }}</td>
-        <td>{{ check.php.min ?: text_none }}</td>
-        <td>—</td>
-        <td><span class="badge text-bg-{{ badge[check.php.status] }}">{{ _context['text_status_' ~ check.php.status] }}</span></td>
-      </tr>
-    </tbody>
-  </table>
-  <h4>{{ text_updates }}</h4>
+  <style>
+    .ocn-components {container-type:inline-size}
+    .ocn-components .table {vertical-align:middle}
+    .ocn-components small {display:block;margin-top:.2rem;color:var(--bs-secondary-color,inherit)}
+    .ocn-components .ocn-name {cursor:help;text-decoration:underline dotted;text-underline-offset:4px;text-decoration-color:var(--bs-secondary-color,#8390a1)}
+    .ocn-components .ocn-link {display:inline-grid;place-items:center;width:34px;height:34px;border-radius:7px;font-size:17px;background:rgba(23,144,211,.08)}
+    .ocn-components .ocn-link:hover,.ocn-components .ocn-link:focus {background:rgba(23,144,211,.2)}
+    .ocn-components .badge {white-space:normal;line-height:1.4}
+    @container (max-width:720px) {
+      .ocn-components table,.ocn-components tbody {display:block}
+      .ocn-components thead {position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+      .ocn-components tbody tr {display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;padding:8px;border:1px solid var(--bs-border-color,#ccc)}
+      .ocn-components tbody tr>* {border:0!important;padding:4px!important;background:transparent!important;overflow-wrap:anywhere}
+      .ocn-components tbody tr th {grid-area:1/1}
+      .ocn-components tbody tr td:nth-child(2) {grid-area:2/1/3/4}
+      .ocn-components tbody tr td:last-child {grid-area:3/1/4/4}
+      .ocn-components small {display:inline-block;margin-left:6px}
+    }
+  </style>
+  {% set rows = {
+    module: {label:name, help:module_help, value:version, repo:repository, docs:documentation},
+    kit: {label:text_kit, help:help_kit, value:kit_version, repo:'ruOpenCart/ocn-kit', docs:'https://opencart.name/projects/ocn/kit'},
+    opencart: {label:text_opencart, help:help_opencart, value:check.opencart.current, repo:'opencart/opencart', docs:'https://opencart.name/'},
+    php: {label:text_php, help:help_php, value:check.php.current, repo:'php/php-src', docs:'https://www.php.net/manual/' ~ text_php_docs ~ '/'},
+    theme: {label:text_theme, help:help_theme, value:theme_version, repo:'ruOpenCart/theme-ai-simple', docs:'https://opencart.name/projects/ai-simple'}
+  } %}
+  {% set badge = {tested:'success', ok:'success', untested:'warning', below:'danger', unknown:'secondary'} %}
+  <div class="ocn-components">
+    <table class="table table-bordered align-middle">
+      <thead><tr>
+        <th scope="col">{{ column_name }}</th><th scope="col">{{ column_version }}</th>
+        <th scope="col" class="text-center">GitHub</th><th scope="col" class="text-center">{{ column_docs }}</th>
+        <th scope="col">{{ column_update }}</th>
+      </tr></thead>
+      <tbody>
+        {% for key, row in rows %}
+          {% if row.value or key == 'module' %}
+            <tr data-component="{{ key }}">
+              <th scope="row"><span class="ocn-name" tabindex="0" data-bs-toggle="tooltip" title="{{ row.help|e('html_attr') }}">{{ row.label|e }}</span></th>
+              <td{% if key == 'theme' %} data-ocn-theme-version{% endif %}>
+                <strong>{{ row.value|e }}</strong>
+                {% if key == 'module' and prerelease %}<small>{{ text_prerelease }}</small>{% endif %}
+                {% if check[key].min is defined and check[key].min %}<small>{{ text_minimum }} {{ check[key].min|e }}</small>{% endif %}
+              </td>
+              <td class="text-center">
+                {% if row.repo %}<a class="ocn-link" href="https://github.com/{{ row.repo|e('html_attr') }}" target="_blank" rel="noopener noreferrer" aria-label="{{ text_github|format(row.label)|e('html_attr') }}" title="{{ text_github|format(row.label)|e('html_attr') }}"><i class="fa-brands fa-github" aria-hidden="true"></i></a>{% endif %}
+              </td>
+              <td class="text-center">
+                <a class="ocn-link" href="{{ row.docs|e }}" target="_blank" rel="noopener noreferrer" aria-label="{{ column_docs }} — {{ row.label|e('html_attr') }}" title="{{ column_docs }} — {{ row.label|e('html_attr') }}"><i class="fa-solid fa-book-open" aria-hidden="true"></i></a>
+              </td>
+              <td>
+                {% if key == 'module' %}
+                  {% if release %}
+                    <div role="status" data-ocn-version-status>{{ text_unchecked }}</div>
+                    <button type="button" class="btn btn-outline-primary btn-sm mt-1" data-ocn-version-check><i class="fa-solid fa-arrows-rotate" aria-hidden="true"></i> {{ button_check }}</button>
+                  {% else %}
+                    {{ text_manual }}<small>{{ text_no_source }}</small>
+                  {% endif %}
+                {% elseif key == 'kit' %}{{ text_bundled }}
+                {% elseif key == 'theme' %}{{ text_separate }}
+                {% else %}
+                  <span class="badge text-bg-{{ badge[check[key].status] }}">{{ _context['text_status_' ~ check[key].status] }}</span>
+                  {% if check[key].tested is defined and check[key].tested %}<small>{{ text_tested }} {{ check[key].tested|join(', ')|e }}</small>{% endif %}
+                {% endif %}
+              </td>
+            </tr>
+          {% endif %}
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <nav class="d-flex flex-wrap align-items-center gap-3 my-3" aria-label="{{ text_release_forum }}">
+    <strong>{{ text_release_forum }}</strong>
+    <a href="https://forum.opencart.name/resources/opencart-russian-edition.147/" target="_blank" rel="noopener noreferrer">
+      <i class="fa-solid fa-comments" aria-hidden="true"></i> OpenCart Russian Edition
+    </a>
+    <a href="https://forum.opencart.name/resources/ai-simple.146/" target="_blank" rel="noopener noreferrer">
+      <i class="fa-solid fa-comments" aria-hidden="true"></i> AI Simple
+    </a>
+  </nav>
   {% if release %}
-    <p class="form-text">{{ text_source|format('<a href="https://github.com/' ~ release.repository|e ~ '/releases" target="_blank" rel="noopener">' ~ release.repository|e ~ '</a>')|raw }}</p>
+    <p class="form-text">{{ text_source|format('<a href="https://github.com/' ~ release.repository|e ~ '/releases" target="_blank" rel="noopener noreferrer">' ~ release.repository|e ~ '</a>')|raw }}</p>
     <div role="status" class="alert" data-ocn-version-message hidden></div>
-    <button type="button" class="btn btn-outline-primary" data-ocn-version-check><i class="fa-solid fa-arrows-rotate" aria-hidden="true"></i> {{ button_check }}</button>
     <table class="table table-bordered align-middle mt-3" data-ocn-version-list hidden>
       <thead><tr><th scope="col">{{ column_version }}</th><th scope="col">{{ column_type }}</th><th scope="col">{{ column_action }}</th></tr></thead>
       <tbody></tbody>
     </table>
-  {% else %}
-    <p class="form-text">{{ text_no_source }}</p>
   {% endif %}
 </div>
 <script src="../extension/ocn_exchange/admin/view/javascript/kit/version.js?v={{ revision }}" defer></script>

@@ -25,6 +25,7 @@
     async function post(action, params) {
         const body = new FormData();
         for (const [key, value] of Object.entries(params)) body.set(key, value);
+        if (action === 'cancel' || action === 'confirm') body.set('ocn_risk_ack', '1');
         let data;
         try {
             const response = await fetch(dialog.getAttribute('data-url-' + action), {method: 'POST', mode: 'same-origin', body});
@@ -183,9 +184,13 @@
         });
     }
 
+    function confirmRisk(message) {
+        return message && window.ocnRiskText && window.confirm(message + '\n\n' + window.ocnRiskText);
+    }
+
     function interrupt(action) {
         if (request || !current) return;
-        if (action === 'cancel' && !window.confirm(ui.textCancelConfirm)) return;
+        if (action === 'cancel' && !confirmRisk(ui.textCancelConfirm)) return;
         if (current.state === 'paused') {
             execute(action, {operation: current.operation});
         } else if (current.state === 'running') {
@@ -244,7 +249,7 @@
                 resume(item);
             });
             actionButton(actions, ui.buttonStop, () => {
-                if (!window.confirm(ui.textCancelConfirm)) return;
+                if (!confirmRisk(ui.textCancelConfirm)) return;
                 begin(item.type);
                 execute('cancel', {operation: item.operation});
             });
@@ -291,6 +296,7 @@
     get('agree').addEventListener('change', () => confirm.disabled = !plan || !get('agree').checked);
     confirm.addEventListener('click', () => {
         if (busy || !plan || !get('agree').checked) return;
+        if (!confirmRisk(get(source.rollback ? 'agree-rollback' : 'agree-apply').textContent)) return;
         confirm.disabled = true;
         if (source.job) {
             apply.disabled = true;

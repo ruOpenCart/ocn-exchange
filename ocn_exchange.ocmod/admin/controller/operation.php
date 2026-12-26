@@ -53,6 +53,9 @@ class Operation extends \Opencart\System\Engine\Controller {
 					throw new \DomainException('error_permission');
 				}
 			}
+			if (in_array($action, ['confirm', 'cancel'], true) && ($this->request->post['ocn_risk_ack'] ?? '') !== '1') {
+				throw new \DomainException('error_risk_ack');
+			}
 			$this->load->model(self::MODULE);
 			$settings = $this->model_extension_ocn_exchange_module_exchange->settings();
 			$this->load->model('extension/ocn_exchange/module/operation');

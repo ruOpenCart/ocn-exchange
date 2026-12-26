@@ -27,6 +27,9 @@ class Profile extends \Opencart\System\Engine\Controller {
 			$model = $this->model_extension_ocn_exchange_module_profile;
 			$data = $this->request->post;
 			$id = (int)($data['id'] ?? 0);
+			if (($action === 'delete' || ($action === 'save' && $id)) && ($data['ocn_risk_ack'] ?? '') !== '1') {
+				throw new \DomainException('error_risk_ack');
+			}
 			if ($action === 'save') {
 				$name = html_entity_decode((string)($data['name'] ?? ''), ENT_COMPAT, 'UTF-8');
 				$json = html_entity_decode((string)($data['settings'] ?? ''), ENT_COMPAT, 'UTF-8');

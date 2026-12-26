@@ -1,9 +1,31 @@
 <?php
+require __DIR__ . '/risk.php';
+
+$_['text_update_risk'] = 'The package files and installer archive will be replaced. Local file edits and unsaved form changes will be lost. An incompatible version may disrupt the store.' . "\n\n" . $_['text_risk_ack'];
 $_['text_product'] = 'Version';
 $_['text_package'] = 'Package';
 $_['text_prerelease'] = 'Pre-release';
 $_['text_theme'] = 'AI Simple theme';
-$_['text_kit'] = 'OCN kit';
+$_['text_release_forum'] = 'On the forum';
+$_['text_kit'] = 'OCN Kit';
+$_['column_name'] = 'Name';
+$_['column_docs'] = 'Documentation';
+$_['column_update'] = 'Update';
+$_['help_module'] = '%s module. This row shows the installed package version.';
+$_['help_backup'] = 'Back up and restore the store database and files.';
+$_['help_php'] = 'PHP version running the store administration panel.';
+$_['help_opencart'] = 'Store core version and the installed module requirements.';
+$_['help_theme'] = 'Storefront theme registered in the extension installer.';
+$_['text_bundled'] = 'With the module';
+$_['text_separate'] = 'Separately';
+$_['text_unchecked'] = 'Not checked yet';
+$_['text_latest'] = 'No newer versions';
+$_['text_new'] = 'New version %s';
+$_['text_unavailable'] = 'Check unavailable';
+$_['text_manual'] = 'Manual';
+$_['text_php_docs'] = 'en';
+$_['help_kit'] = 'Version of the shared OCN component library included with this module. No separate installation is needed.';
+$_['text_github'] = '%s on GitHub';
 $_['text_opencart'] = 'OpenCart';
 $_['text_php'] = 'PHP';
 $_['text_current'] = 'Installed';

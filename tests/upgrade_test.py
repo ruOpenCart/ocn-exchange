@@ -4,7 +4,7 @@ import re
 import secrets
 
 from import_test import IMPORT, validate
-from operation_test import OP, complete, confirm, rollback, step
+from operation_test import OP, complete, confirm, require_ack, rollback, step
 
 MODULE = 'extension/ocn_exchange/module/exchange'
 EXPORT = 'extension/ocn_exchange/export.'
@@ -121,7 +121,7 @@ def history(api, state):
 def prepare(api, sql, version):
     """Call after enabling the old package, before replacing any extension files."""
     version = str(version)
-    assert version in ('1.0.0-beta.1', '1.0.0-beta.2', '1.0.0-rc.1', '1.0.0-rc.2'), version
+    assert version in ('1.0.0-beta.1', '1.0.0-beta.2', '1.0.0-rc.1', '1.0.0-rc.2', '1.0.0'), version
     p = prefix(sql)
     first = int(sql(f'SELECT COALESCE(MAX(product_id),0)+1 FROM {p}product'))
     language = sql(f'SELECT MIN(language_id) FROM {p}language')
@@ -169,16 +169,23 @@ def verify(api, sql, state):
     assert resumed['state'] == 'running' and resumed['processed'] == 100
     assert complete(api, resumed)['applied'] == COUNT - 1
     check_prices(sql, state, range(COUNT))
+
+    def require_confirmation(plan):
+        require_ack(api, OP + 'confirm', dict(operation=plan['operation'], token=plan['token'], confirm=1))
+        assert sql(f"SELECT state FROM {p}ocn_exchange_operation WHERE operation='{plan['operation']}'") == 'preview'
+
     for operation, expected in [(state['paused'], COUNT - 1), (state['finished'], 1)]:
         undo = rollback(api, operation)
         assert undo['total'] == expected and not undo['excluded']
+        require_confirmation(undo)
         assert complete(api, confirm(api, undo))['applied'] == expected
         check_prices(sql, state, [0] if expected > 1 else [])
     # Return to the pending plan's exact original prices and quantities before confirmation.
     pending = state['pending']
     identity = dict(job=pending['job'], revision=pending['revision'])
     assert api(IMPORT + 'results', identity)['summary']['changed'] == 1
-    api(OP + 'confirm', dict(operation=pending['operation'], token='invalid', confirm=1), True)
+    require_confirmation(pending)
+    api(OP + 'confirm', dict(operation=pending['operation'], token='invalid', confirm=1, ocn_risk_ack=1), True)
     check_prices(sql, state, [])
     completed = complete(api, confirm(api, pending))
     assert completed['applied'] == 1

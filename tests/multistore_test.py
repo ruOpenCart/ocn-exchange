@@ -18,6 +18,7 @@ def cases(api, sql, browser, base, token):
                      "extension='',status=1,sort_order=42; SELECT LAST_INSERT_ID()"))
     shop = int(sql("INSERT INTO oc_store SET name='MS North',url='https://north.invalid/'; SELECT LAST_INSERT_ID()"))
     assert first != second and shop > 0
+    others = {int(i) for i in sql('SELECT language_id FROM oc_language WHERE status=1').splitlines()} - {first, second}
 
     def check(mode, columns, records, store=shop, language=second, expected='changed'):
         scope = dict(mode=mode, store_id=store, language_id=language)
@@ -83,10 +84,11 @@ def cases(api, sql, browser, base, token):
     check('categories', ['category_id', 'name'], [[child, 'MS Outside']], store=0, expected='error')
     renamed = check('categories', ['category_id', 'name'], [[parent, 'MS Tronc']])
     cat_op = apply(preview(renamed, {0, shop}))
-    assert names('category', parent) == {first: 'MS Root', second: 'MS Tronc'}
+    extra_categories = dict.fromkeys(others, root)
+    assert names('category', parent) == {first: 'MS Root', second: 'MS Tronc'} | extra_categories
     assert dict(download(categories, fields, 2)[1])[str(child)] == 'MS Tronc > ' + leaf
     apply(rollback(api, cat_op['operation']))
-    assert names('category', parent) == {first: 'MS Root', second: root}
+    assert names('category', parent) == {first: 'MS Root', second: root} | extra_categories
 
     columns = ['model', 'name', 'price', 'quantity', 'category', 'status']
     shared, private, home = 'MS-RC-BOTH', 'MS-RC-NORTH', 'MS-RC-HOME'
@@ -99,7 +101,8 @@ def cases(api, sql, browser, base, token):
                          for model in (shared, private, home)]
     assert stores('product', both) == stores('product', north) == {shop}
     assert stores('product', main) == {0}
-    assert names('product', both) == {first: 'MS Commun', second: 'MS Commun'}
+    extra_products = dict.fromkeys(others, 'MS Commun')
+    assert names('product', both) == {first: 'MS Commun', second: 'MS Commun'} | extra_products
     sql(f'INSERT INTO oc_product_to_store (product_id,store_id) VALUES ({both},0)')
     sql(f"UPDATE oc_product_description SET name='MS Shared' WHERE product_id={both} AND language_id={first}")
     products = dict(entity='products', model='MS-RC-', language_id=second, store_id=shop)
@@ -137,7 +140,7 @@ def cases(api, sql, browser, base, token):
 
     def verify(title, price, quantity):
         assert stores('product', both) == {0, shop}
-        assert names('product', both) == {first: 'MS Shared', second: title}
+        assert names('product', both) == {first: 'MS Shared', second: title} | extra_products
         assert sql(f'SELECT price,quantity FROM oc_product WHERE product_id={both}') == f'{price}\t{quantity}'
         assert sql(f'SELECT category_id FROM oc_product_to_category WHERE product_id={both}') == str(parent)
 
@@ -154,7 +157,7 @@ def cases(api, sql, browser, base, token):
         api(EXPORT + 'start', dict(products, format='csv') | {'columns[]': selection}, True)
         api(EXPORT + 'download&job=' + tree_job, None, True)
         api(EXPORT + 'download&job=' + tagged, None, True)
-        api(OP + 'confirm', dict(operation=plan['operation'], token=plan['token'], confirm=1), True)
+        api(OP + 'confirm', dict(operation=plan['operation'], token=plan['token'], confirm=1, ocn_risk_ack=1), True)
     finally:
         sql(f'UPDATE oc_user SET user_group_id={group} WHERE user_id=1')
         sql(f'DELETE FROM oc_user_group WHERE user_group_id={restricted}')

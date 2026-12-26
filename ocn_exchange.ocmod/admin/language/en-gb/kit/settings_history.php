@@ -1,10 +1,13 @@
 <?php
+require __DIR__ . '/risk.php';
+
 $_['button_settings_reset'] = 'Cancel';
-$_['text_settings_reset'] = 'Discard all unsaved changes and return to the last saved settings?';
+$_['text_settings_reset'] = 'Discard all unsaved changes and return to the last saved settings?' . "\n\n" . $_['text_risk_ack'];
 $_['tab_settings_history'] = 'History';
 $_['tab_settings_backups'] = 'Backups';
 
 $_['history_labels'] = json_encode([
+	'risk' => $_['text_risk_ack'],
 	'history' => 'Change history',
 	'backups' => 'Backups',
 	'backupHelp' => 'Backups only include saved settings. Save your latest changes first if you want to include them.',

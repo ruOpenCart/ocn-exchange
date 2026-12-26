@@ -8,6 +8,7 @@
     const message = root.querySelector('[data-ocn-version-message]')
     const list = root.querySelector('[data-ocn-version-list]')
     const text = root.dataset
+    const status = root.querySelector('[data-ocn-version-status]')
     let busy = false
 
     function notify(content, type = 'info') {
@@ -39,7 +40,7 @@
         const link = document.createElement('a')
         link.href = item.url
         link.target = '_blank'
-        link.rel = 'noopener'
+        link.rel = 'noopener noreferrer'
         link.textContent = item.version
         cell(row, link)
         cell(row, item.beta ? text.beta : item.beta === false ? text.stable : '—')
@@ -63,12 +64,15 @@
       if (busy) return
       busy = true
       check.disabled = true
-      notify(text.checking)
+      status.textContent = text.checking
       try {
         const body = new FormData()
         body.set('action', 'check')
-        render(await request(body))
+        const data = await request(body)
+        render(data)
+        status.textContent = data.summary
       } catch (error) {
+        status.textContent = text.unavailable
         list.hidden = true
         notify(error.message || text.failure, 'danger')
       } finally {
@@ -81,13 +85,15 @@
       const button = event.target.closest('button[data-version]')
       if (!button || busy) return
       const prompt = button.dataset.downgrade ? text.confirmDowngrade : text.confirm
-      if (!confirm(prompt.replace('%s', button.dataset.version))) return
+      if (!text.risk || !prompt) return notify(text.failure, 'danger')
+      if (!window.confirm(prompt.replace('%s', button.dataset.version) + '\n\n' + text.risk)) return
       busy = true
       root.inert = true
       notify(text.installing)
       try {
         const body = new FormData()
         body.set('action', 'apply')
+        body.set('ocn_risk_ack', '1')
         body.set('version', button.dataset.version)
         body.set('downgrade', button.dataset.downgrade)
         const data = await request(body)

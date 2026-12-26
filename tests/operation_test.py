@@ -23,7 +23,23 @@ def generated(total):
 
 
 def confirm(api, plan):
-    return api(OP + 'confirm', dict(operation=plan['operation'], token=plan['token'], confirm=1))
+    return api(OP + 'confirm', dict(operation=plan['operation'], token=plan['token'], confirm=1, ocn_risk_ack=1))
+
+
+def require_ack(api, route, payload):
+    # A generic error (invalid token, ACL, etc.) would not prove that Kit blocked the action.
+    assert 'ocn_risk_ack' not in payload
+    for data in (payload, dict(payload, ocn_risk_ack=0), dict(payload, ocn_risk_ack='yes')):
+        error = api(route, data, True)['error']
+        assert error in (
+            'Confirm this operation after testing it on a test store.',
+            'Подтвердите операцию после проверки на тестовом магазине.',
+        ), error
+
+
+def check_unconfirmed(api, sql, plan):
+    require_ack(api, OP + 'confirm', dict(operation=plan['operation'], confirm=1, token=plan['token']))
+    assert sql("SELECT state FROM oc_ocn_exchange_operation WHERE operation='" + plan['operation'] + "'") == 'preview'
 
 
 def step(api, state):
@@ -128,21 +144,23 @@ def confirmation(api, sql, browser, base, token):
     assert result['summary']['error'] == result['summary']['changed'] == 1
     blocked = api(OP + 'preview', dict(identity, skip=0))
     assert blocked['excluded'] == 1 and not blocked['token']
-    api(OP + 'confirm', dict(operation=blocked['operation'], confirm=1, token=''), True)
+    api(OP + 'confirm', dict(operation=blocked['operation'], confirm=1, token='', ocn_risk_ack=1), True)
     plan = api(OP + 'preview', dict(identity, skip=1))
     assert plan['total'] == plan['excluded'] == 1 and plan['external'] and plan['token']
-    payload = dict(operation=plan['operation'], confirm=1, token=plan['token'])
+    check_unconfirmed(api, sql, plan)
+    payload = dict(operation=plan['operation'], confirm=1, token=plan['token'], ocn_risk_ack=1)
     api(OP + 'confirm', payload | dict(confirm=0), True)
     api(OP + 'confirm', payload | dict(token='bad'), True)
-    # Group 99 has access to the editor but cannot apply catalog changes.
+    # A dedicated group has access to the editor but cannot apply catalog changes.
     access = ['extension/ocn_exchange/module/exchange', IMPORT[:-1], OP[:-1], 'catalog/product']
-    sql("UPDATE oc_user_group SET permission='" + json.dumps(dict(access=access, modify=[])) +
-        "' WHERE user_group_id=99")
-    sql('UPDATE oc_user SET user_group_id=99 WHERE user_id=1')
+    rights = json.dumps(dict(access=access, modify=[]))
+    group = int(sql(f"INSERT INTO oc_user_group SET name='Exchange audit',permission='{rights}'; SELECT LAST_INSERT_ID()"))
+    sql(f'UPDATE oc_user SET user_group_id={group} WHERE user_id=1')
     try:
         api(OP + 'confirm', payload, True)
     finally:
         sql('UPDATE oc_user SET user_group_id=1 WHERE user_id=1')
+        sql(f'DELETE FROM oc_user_group WHERE user_group_id={group}')
     assert sql('SELECT price FROM oc_product WHERE product_id=100001') == '0.0000'
     first = confirm(api, plan)
     again = confirm(api, plan)
@@ -157,6 +175,7 @@ def confirmation(api, sql, browser, base, token):
     assert step(api, first)['state'] == 'done'
     assert '100001' in report(browser, base, token, state)[0]
     undo = rollback(api, state['operation'])
+    check_unconfirmed(api, sql, undo)
     assert sql('SELECT price FROM oc_product WHERE product_id=100001') == '15.0000'
     undo_state = complete(api, confirm(api, undo))
     assert undo_state['applied'] == 1
@@ -198,7 +217,9 @@ def recovery(api, sql, expected_links):
     verify_catalog(sql, 100, expected_links)
     resumed = api(OP + 'resume', key)
     assert resumed['state'] == 'running' and step(api, resumed)['processed'] == 200
-    stopped = api(OP + 'cancel', key)
+    require_ack(api, OP + 'cancel', key)
+    assert sql("SELECT state FROM oc_ocn_exchange_operation WHERE operation='" + key['operation'] + "'") == 'running'
+    stopped = api(OP + 'cancel', key | dict(ocn_risk_ack=1))
     assert stopped['state'] == 'cancelled' and stopped['can_rollback']
     assert step(api, stopped)['processed'] == 200
     verify_catalog(sql, 200, expected_links)

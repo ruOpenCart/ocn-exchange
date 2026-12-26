@@ -12,6 +12,11 @@ ASSET = 'extension/ocn_theme_ai_simple/catalog/view/javascript/appearance.js'
 
 def activate(platform, api, sql, upload, request, browser, base):
     """Enable AI Simple on the original only. RE must supply its own active theme."""
+    if platform == 'all':
+        from all_packages import install_neighbors
+        activate('ai', api, sql, upload, request, browser, base)
+        install_neighbors(api, sql, upload, request)
+        return
     assert platform in ('core', 'ai', 're')
     assert urlsplit(base).hostname == '127.0.0.1'
 

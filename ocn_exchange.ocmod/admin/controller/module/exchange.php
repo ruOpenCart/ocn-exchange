@@ -45,6 +45,7 @@ class Exchange extends \Opencart\System\Engine\Controller {
 			} catch (\Throwable $error) {
 				$this->log->write('OCN Exchange upgrade failed: ' . get_class($error) . ' ' . basename($error->getFile()) . ':' . $error->getLine());
 				$data['upgrade_error'] = $this->language->get('error_upgrade');
+				$data['ocn_notice'] = (require DIR_EXTENSION . 'ocn_exchange/system/library/kit/notice.php')((string)$this->config->get('config_language_admin'));
 				$data['header'] = $this->load->controller('common/header');
 				$data['column_left'] = $this->load->controller('common/column_left');
 				$data['footer'] = $this->load->controller('common/footer');
@@ -93,6 +94,7 @@ class Exchange extends \Opencart\System\Engine\Controller {
 		$this->load->model('extension/ocn_exchange/kit/version');
 		$data['version_panel'] = $this->model_extension_ocn_exchange_kit_version->panel(self::ROUTE);
 
+		$data['ocn_notice'] = (require DIR_EXTENSION . 'ocn_exchange/system/library/kit/notice.php')((string)$this->config->get('config_language_admin'));
 		$data['header'] = $this->load->controller('common/header');
 		$data['column_left'] = $this->load->controller('common/column_left');
 		$data['footer'] = $this->load->controller('common/footer');

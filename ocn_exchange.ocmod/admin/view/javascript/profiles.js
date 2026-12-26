@@ -16,6 +16,12 @@
 
     async function send(action, values = {}, target = message, success = '') {
         if (busy) return;
+        if (action === 'delete' || (action === 'save' && Number(values.id))) {
+            const risk = action === 'delete' ? ui.confirm : ui.replace;
+            if (!risk || !window.ocnRiskText || !window.confirm(values.name + '\n' + risk + '\n\n' + window.ocnRiskText)) return;
+            values.ocn_risk_ack = '1';
+            if (action === 'delete') delete values.name;
+        }
         busy = true;
         notify(target, '');
         const body = new FormData();
@@ -93,7 +99,7 @@
                 if (name) send('save', {id: 0, name, kind: profile.kind, settings: JSON.stringify(config)}, message, ui.copied);
             });
             button(actions, ui.delete, () => {
-                if (window.confirm(profile.name + '\n' + ui.confirm)) send('delete', {id: profile.id}, message, ui.deleted);
+                send('delete', {id: profile.id, name: profile.name}, message, ui.deleted);
             });
         }
         for (const editor of editors.values()) {

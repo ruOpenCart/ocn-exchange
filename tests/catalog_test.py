@@ -9,7 +9,7 @@ import statistics
 import time
 
 from import_test import IMPORT
-from operation_test import OP, complete, confirm, rollback
+from operation_test import OP, check_unconfirmed, complete, confirm, require_ack, rollback
 
 
 def cases(api, sql, peaks, browser, base, token):
@@ -109,13 +109,21 @@ def cases(api, sql, peaks, browser, base, token):
         return api(IMPORT + 'results', identity)['summary']
 
     profile = 'extension/ocn_exchange/profile.'
+    original_profiles = api(profile + 'list', {})['profiles']
+
+    def protected_profile(action, data):
+        before = api(profile + 'list', {})['profiles']
+        require_ack(api, profile + action, data)
+        assert api(profile + 'list', {})['profiles'] == before
+        api(profile + action, dict(data, ocn_risk_ack=1))
+
     columns = ['category_id', 'category_path', 'name', 'parent_id', 'parent_path', 'status']
     opts = dict(entity='categories', format='csv', columns=columns, category_id=str(ids[0]), subcategories='1')
     config = dict(kind='export', name='Tree', settings=json.dumps(opts))
     saved = api(profile + 'save', config)['id']
-    api(profile + 'save', dict(config, id=saved, name='Tree A'))
+    protected_profile('save', dict(config, id=saved, name='Tree A'))
     api(profile + 'save', dict(config, settings=json.dumps(dict(opts, token='forbidden'))), True)
-    assert api(profile + 'list', {})['profiles'][0]['name'] == 'Tree A'
+    assert any(item['id'] == saved and item['name'] == 'Tree A' for item in api(profile + 'list', {})['profiles'])
     for fmt in ('csv', 'xlsx'):
         for mode, width in (('categories', 6), ('products', 7)):
             _, template = download(IMPORT + 'template&mode=' + mode + '&format=' + fmt, fmt)
@@ -123,20 +131,22 @@ def cases(api, sql, peaks, browser, base, token):
         book, tree = export('categories', columns, fmt, category_id=ids[0], subcategories=1, profile_id=saved)
         assert len(tree) == 4 and tree[-1][1] == path and tree[-1][4] == branch, tree
         assert compare('categories', book, fmt)['unchanged'] == 3
-    api(profile + 'delete', dict(id=saved))
-    assert not api(profile + 'list', {})['profiles']
+    protected_profile('delete', dict(id=saved))
+    assert api(profile + 'list', {})['profiles'] == original_profiles
     headers = dict(mode='categories', format='xlsx', columns=tree[0], mapping=columns)
     saved = api(profile + 'save', dict(kind='import', name='Map', settings=json.dumps(headers)))['id']
     assert compare('categories', book, 'xlsx', saved)['unchanged'] == 3
     headers['columns'][0] = 'Other'
-    api(profile + 'save', dict(id=saved, kind='import', name='Map', settings=json.dumps(headers)))
+    protected_profile('save', dict(id=saved, kind='import', name='Map', settings=json.dumps(headers)))
     compare('categories', book, 'xlsx', saved, True)
-    api(profile + 'delete', dict(id=saved))
+    protected_profile('delete', dict(id=saved))
+    assert api(profile + 'list', {})['profiles'] == original_profiles
     print('Profile CRUD, changed headers, XLSX/CSV templates and category export/import OK', flush=True)
 
     def submit(identity):
         plan = api(OP + 'preview', dict(identity, skip=0))
         assert plan['token'], plan['rows']
+        check_unconfirmed(api, sql, plan)
         return complete(api, confirm(api, plan))
 
     move, result = check(api, 'categories', ['category_id', 'parent_id', 'name'], f'{ids[1]};0;Moved\n')

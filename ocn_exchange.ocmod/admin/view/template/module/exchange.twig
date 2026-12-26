@@ -1,5 +1,6 @@
 {{ header }}{{ column_left }}
 <div id="content">
+  {{ ocn_notice }}
   <div class="page-header">
     <div class="container-fluid">
       <a href="{{ back }}" class="btn btn-light float-end"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i> {{ button_back }}</a>
@@ -360,7 +361,7 @@
         <div class="card" id="profile-list" data-failure="{{ error_export_request|e('html_attr') }}" data-invalid-name="{{ text_profile_invalid_name }}" data-check="{{ text_profile_import }}"
              data-export="{{ tab_export }}" data-import="{{ tab_import }}" data-copy-name="{{ text_profile_copy_name }}"
              {% for action in ['list','save','delete'] %}data-url-{{ action }}="{{ profile_urls[action] }}" {% endfor %}
-             {% for key in ['empty','saved','deleted','copied','confirm','unavailable','busy'] %}data-{{ key }}="{{ _context['text_profile_' ~ key]|e('html_attr') }}" {% endfor %}
+             {% for key in ['empty','saved','deleted','copied','confirm','replace','unavailable','busy'] %}data-{{ key }}="{{ _context['text_profile_' ~ key]|e('html_attr') }}" {% endfor %}
              {% for key in ['load','copy','delete'] %}data-{{ key }}="{{ _context['button_profile_' ~ key]|e('html_attr') }}" {% endfor %}
              {% for key in ['prices','products','categories'] %}data-{{ key }}="{{ _context['text_mode_' ~ key]|e('html_attr') }}" {% endfor %}>
           <div class="card-header d-flex justify-content-between align-items-center">
