@@ -10,24 +10,41 @@ from matrix import ROOT, CODE, ROUTE, CANDIDATE, baseline, digest
 from upgrade_test import prepare, verify, verify_schema
 
 CENTER = 'extension/ocn_updater/other/updater'
-TARGET = '1.1.0'
+PREVIOUS = '1.1.0'
+TARGET = '1.2.0'
 UPDATER = ROOT.parent / 'updater/dist/ocn_updater.ocmod.zip'
 
 
 def fixture(tmp):
-    # Serve the exact frozen asset. Only the disposable copy is damaged for the negative test.
-    check(ROOT)
-    asset = ROOT / 'dist' / TARGET / CANDIDATE.name
-    data = asset.read_bytes()
-    assert data == CANDIDATE.read_bytes()
-    with zipfile.ZipFile(asset) as src:
-        assert json.loads(src.read('install.json'))['version'] == TARGET
-    checksum = sha256(data).hexdigest()
-    assert Path(str(asset) + '.sha256').read_text().split() == [checksum, asset.name]
-    path = tmp / asset.name
-    path.write_bytes(data)
-    print('Final ZIP', TARGET, checksum, flush=True)
-    return path, checksum
+    check(ROOT, allow_prerelease=True)
+    path = tmp / CANDIDATE.name
+    with zipfile.ZipFile(CANDIDATE) as src:
+        manifest = json.loads(src.read('install.json'))
+        version = manifest['version']
+        assert manifest['ocn_schema'] == {'format': 1, 'from': [PREVIOUS], 'tables': []}
+        if version.startswith(TARGET + '-'):
+            # Updater rejects prereleases. Rehearse a stable release in temp storage
+            # with exactly one changed field. Never replace the original build.
+            old = ('"version": "' + version + '"').encode()
+            new = ('"version": "' + TARGET + '"').encode()
+            with zipfile.ZipFile(path, 'x') as out:
+                for name in src.namelist():
+                    content = src.read(name)
+                    if name == 'install.json':
+                        assert content.count(old) == 1
+                        content = content.replace(old, new)
+                        assert json.loads(content) == manifest | {'version': TARGET}
+                    out.writestr(name, content, compress_type=zipfile.ZIP_DEFLATED)
+            print('Temporary rehearsal ZIP, changed install.json version only:', version, '->', TARGET, flush=True)
+        else:
+            assert version == TARGET
+            asset = ROOT / 'dist' / TARGET / CANDIDATE.name
+            data = asset.read_bytes()
+            assert data == CANDIDATE.read_bytes()
+            assert Path(str(asset) + '.sha256').read_text().split() == [sha256(data).hexdigest(), asset.name]
+            path.write_bytes(data)
+            print('Frozen release ZIP', TARGET, flush=True)
+    return path, sha256(path.read_bytes()).hexdigest(), version
 
 
 def serve(tmp, version, path, checksum):
@@ -36,16 +53,24 @@ def serve(tmp, version, path, checksum):
         name=path.name, state='uploaded', browser_download_url=url, size=path.stat().st_size,
         digest='sha256:' + checksum)])
     (tmp / 'release.json').write_text(json.dumps(metadata), encoding='utf8')
+    entry = dict(version=version, url=f'https://github.com/ruOpenCart/ocn-exchange/releases/tag/v{version}',
+                 asset=url, sha256=checksum)
+    (tmp / 'catalog-entry.json').write_text(json.dumps(entry), encoding='utf8')
 
 
 # Intercept only Github::request in the installed temporary copy. Keep the real
 # URL, release and digest checks, controller, forms, migration and recovery code.
 TRANSPORT = r"""
         $dir = dirname(__DIR__, 5);
+        if ($url === 'https://opencart.name/updates/v1.json' && !$file) {
+            $packages = array_fill_keys($this->sources(), ['error'=>'missing']);
+            $packages['ocn_exchange'] = json_decode(file_get_contents($dir . '/catalog-entry.json'), true);
+            return json_encode(['format'=>1, 'generated_at'=>gmdate('Y-m-d\TH:i:s\Z'), 'packages'=>$packages]);
+        }
         if ($url === 'https://api.github.com/repos/ruOpenCart/ocn-exchange/releases/latest' && !$file) {
             return file_get_contents($dir . '/release.json');
         }
-        if ($file && $url === 'https://github.com/ruOpenCart/ocn-exchange/releases/download/v1.1.0/ocn_exchange.ocmod.zip') {
+        if ($file && $url === 'https://github.com/ruOpenCart/ocn-exchange/releases/download/v1.2.0/ocn_exchange.ocmod.zip') {
             $data = file_get_contents($dir . '/ocn_exchange.ocmod.zip');
             if (fwrite($file, $data) === strlen($data)) return '';
         }
@@ -59,13 +84,13 @@ def cases(peaks, browser, base, token, api, request, sql, upload, module):
     assert sql('SELECT DATABASE()') == 'exchange_lab' and base.startswith('http://127.0.0.1:')
     web = tmp / 'upload'
     original = digest(web)
-    old = baseline('1.0.1')
-    new, checksum = fixture(tmp)
+    old = baseline(PREVIOUS)
+    new, checksum, version = fixture(tmp)
     assert sha256(UPDATER.read_bytes()).hexdigest() == Path(str(UPDATER) + '.sha256').read_text().split()[0]
     upload('exchange', old)
     module('exchange', 'install')
     assert 'form-exchange' in request(ROUTE)
-    state = prepare(api, sql, '1.0.1')
+    state = prepare(api, sql, PREVIOUS)
     upload('updater', UPDATER)
     assert api('extension/other.install&extension=ocn_updater&code=updater')['success']
     source = web / 'extension/ocn_updater/system/library/github.php'
@@ -104,30 +129,29 @@ def cases(peaks, browser, base, token, api, request, sql, upload, module):
         assert not sql("SELECT code FROM oc_ocn_snapshots WHERE slot='pending'")
 
     def unchanged():
-        installed(old, '1.0.1')
-        assert not sql("SHOW TABLES LIKE 'oc_ocn_exchange_details'")
-        assert not sql("SHOW COLUMNS FROM oc_ocn_exchange_result LIKE 'seo_key'")
+        installed(old, PREVIOUS)
+        verify_schema(sql, 'oc_')
         assert not sql("SELECT code FROM oc_ocn_snapshots WHERE code='ocn_exchange'")
 
     def upgrade(page):
         preview = post('preview', page)
-        assert all(field in row(preview) for field in ('oc_ocn_exchange_details', 'seo_key', 'by_seo', 'by_product'))
+        assert 'data-action="update"' in row(preview)
         unchanged()
         assert 'data-action="update"' in row(post('update', preview, confirmed=False))
         unchanged()
         applied = post('update', preview)
         installed(new, TARGET)
-        # Prove that Updater itself performed the migration before Exchange opens.
+        # There is no DDL in 1.2. Check 1.1 tables before opening Exchange.
         verify_schema(sql, 'oc_')
-        assert sql("SELECT previous FROM oc_ocn_snapshots WHERE code='ocn_exchange' AND slot='last'") == '1.0.1'
+        assert sql("SELECT previous FROM oc_ocn_snapshots WHERE code='ocn_exchange' AND slot='last'") == PREVIOUS
         assert 'data-action="restore"' in row(applied)
         return applied
 
     try:
         source.write_bytes(original_php.replace(marker, marker + TRANSPORT.encode()))
-        serve(tmp, TARGET + '-beta.1', new, checksum)
+        serve(tmp, version if version != TARGET else TARGET + '-beta.1', CANDIDATE, sha256(CANDIDATE.read_bytes()).hexdigest())
         assert 'data-action="preview"' not in row(post('refresh'))
-        assert json.loads(sql("SELECT report FROM oc_ocn_releases WHERE code='ocn_exchange'"))['error'] == 'missing'
+        assert not sql("SELECT report FROM oc_ocn_releases WHERE code='ocn_exchange'")
         serve(tmp, TARGET, new, checksum)
         page = post('refresh')
         assert TARGET in row(page)
@@ -142,23 +166,27 @@ def cases(peaks, browser, base, token, api, request, sql, upload, module):
         assert TARGET in request(ROUTE)
         restored = post('restore', applied)
         unchanged()
-        assert '1.0.1' in request(ROUTE) and 'data-action="restore"' not in row(restored)
+        assert PREVIOUS in request(ROUTE) and 'data-action="restore"' not in row(restored)
         applied = upgrade(post('refresh'))
         assert TARGET in request(ROUTE)
         verify(api, sql, state)
-        # A real snapshot in the new table must block destructive package rollback.
+        # Exercise the new columns after updating and verify the data survives a
+        # package restore with no schema changes.
         export = 'extension/ocn_exchange/export.'
         args = dict(entity='products', language_id=state['options']['language_id'], store_id=0,
                     ids=str(state['first']), format='csv')
-        job = api(export + 'start', args | {'columns[]': ['product_id', 'meta_title']})['job']
+        job = api(export + 'start', args | {'columns[]': ['product_id', 'options', 'variants', 'discounts', 'specials', 'translations']})['job']
         assert api(export + 'step', dict(job=job))['done']
-        assert sql('SELECT COUNT(*) FROM oc_ocn_exchange_details') == '1'
-        assert 'Rollback blocked' in post('restore', applied)
-        installed(new, TARGET)
-        assert sql('SELECT COUNT(*) FROM oc_ocn_exchange_details') == '1'
+        snapshot = f"SELECT SHA2(payload,256) FROM oc_ocn_exchange_details WHERE job='{job}'"
+        fingerprint = sql(snapshot)
+        assert re.fullmatch('[0-9a-f]{64}', fingerprint)
+        post('restore', applied)
+        installed(old, PREVIOUS)
+        assert sql(snapshot) == fingerprint
         assert sha256(new.read_bytes()).hexdigest() == checksum
-        assert new.read_bytes() == CANDIDATE.read_bytes() == (ROOT / 'dist' / TARGET / new.name).read_bytes()
+        if version == TARGET:
+            assert new.read_bytes() == CANDIDATE.read_bytes() == (ROOT / 'dist' / TARGET / new.name).read_bytes()
     finally:
         source.write_bytes(original_php)
     assert original == digest(web)
-    print('Updater HTTP preview, digest, confirmation, schema, restore, reapply and rollback protection OK', flush=True)
+    print('Updater HTTP prerelease rejection, preview, digest, confirmation, schema, restore, reapply and snapshot retention OK', flush=True)

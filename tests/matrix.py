@@ -88,13 +88,18 @@ def matrix(platform, peaks, browser, base, token, api, request, sql, upload, mod
         assert request(ROUTE).count('id="menu-ocn"') == 1
 
     def remove(ident):
-        module('exchange', 'uninstall')
+        if platform == 're':
+            assert api('extension/module.uninstall&extension=ocn_exchange&code=exchange',
+                       dict(ocn_risk_ack=1, ocn_keep=0))['success']
+        else:
+            module('exchange', 'uninstall')
         assert not sql("SHOW TABLES LIKE 'oc_ocn_exchange_%'")
         assert not sql("SELECT code FROM oc_event WHERE code='ocn_exchange_ocn_menu'")
         assert not sql("SELECT code FROM oc_setting WHERE code='module_exchange'")
         assert not sql("SELECT user_group_id FROM oc_user_group WHERE permission LIKE '%ocn_exchange%'")
         for action in ('uninstall', 'delete'):
-            assert api('marketplace/installer.' + action + '&extension_install_id=' + ident)['success']
+            assert api('marketplace/installer.' + action + '&extension_install_id=' + ident,
+                       dict(ocn_risk_ack=1, ocn_keep=0) if platform == 're' else None)['success']
         assert ROUTE not in request('common/dashboard')
         assert not package.exists() or not any(package.rglob('*.php'))
 
@@ -113,15 +118,17 @@ def matrix(platform, peaks, browser, base, token, api, request, sql, upload, mod
         installed(expected)
 
     if platform == 're' and package.is_dir():
-        with zipfile.ZipFile(baseline('1.0.0')) as z:
+        bundled = json.loads((package / 'install.json').read_bytes())['version']
+        with zipfile.ZipFile(baseline(bundled)) as z:
             assert all((package / name).read_bytes() == z.read(name) for name in z.namelist())
         ident = sql("SELECT extension_install_id FROM oc_extension_install WHERE code='ocn_exchange'")
         assert ident.isdigit()
         if not sql("SELECT extension_id FROM oc_extension WHERE extension='ocn_exchange' AND code='exchange'"):
             module('exchange', 'install')
-        installed('1.0.0')
-        replace_files(archive, version)
-        print('Verified RE1 bundled Exchange 1.0.0 and upgraded to', version, flush=True)
+        installed(bundled)
+        if bundled != version:
+            replace_files(archive, version)
+        print('Verified bundled Exchange', bundled, 'baseline', version, flush=True)
     else:
         ident = upload('exchange', archive)
         module('exchange', 'install')
@@ -144,6 +151,18 @@ def matrix(platform, peaks, browser, base, token, api, request, sql, upload, mod
     bench(platform + ' + Exchange', 'common/dashboard')
     bench(platform + ' editor', ROUTE)
     cases(api, sql, peaks, browser, base, token)
+    if platform in ('ai', 're'):
+        if platform == 'ai':
+            upload('language_russian', ROOT.parent / 'language/dist/ocn_language_russian.ocmod.zip')
+            assert api('extension/language.install&extension=ocn_language_russian&code=russian')['success']
+        else:
+            print('RE languages before bilingual test', sql("SELECT code,status FROM oc_language"), flush=True)
+            if not sql("SELECT language_id FROM oc_language WHERE code='en-gb'"):
+                sql("INSERT INTO oc_language (name,code,locale,extension,sort_order,status) VALUES ('English','en-gb','en_GB.UTF-8','',2,1)")
+            else:
+                sql("UPDATE oc_language SET status=1 WHERE code='en-gb'")
+        from layers_test import cases as layers
+        layers(api, sql, peaks, browser, base, token, False)
     print('Exchange DB allocated bytes', sql("SELECT SUM(DATA_LENGTH+INDEX_LENGTH) FROM information_schema.TABLES "
           "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME LIKE 'oc_ocn_exchange_%'"), flush=True)
     remove(ident)

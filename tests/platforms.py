@@ -10,6 +10,13 @@ THEME = 'ocn_theme_ai_simple'
 ASSET = 'extension/ocn_theme_ai_simple/catalog/view/javascript/appearance.js'
 
 
+def re_archive():
+    import os
+    edition = os.getenv('OCN_RE', 'RE1')
+    assert edition in ('RE1', 'RE2', 'RE2-local')
+    return OCN / f're/dist/opencart-4.1.0.4.{edition}.zip'
+
+
 def activate(platform, api, sql, upload, request, browser, base):
     """Enable AI Simple on the original only. RE must supply its own active theme."""
     if platform == 'all':
@@ -58,7 +65,7 @@ def activate(platform, api, sql, upload, request, browser, base):
         assert installed('ocn_admin', 'other', 'admin')
         assert installed('ocn_language_russian', 'language', 'russian')
         assert setting('config_language_admin') == setting('config_language_catalog') == 'ru-ru'
-        with ZipFile(OCN / 're/dist/opencart-4.1.0.4.RE1.zip') as z:
+        with ZipFile(re_archive()) as z:
             manifest = json.loads(z.read('upload/extension/ocn_theme_ai_simple/install.json'))
 
     assert manifest['code'] == THEME

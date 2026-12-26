@@ -7,6 +7,8 @@ import re
 
 from details_test import EXPORT, FIELDS, csv_file
 from import_test import IMPORT
+from layer_fixture import seed
+from layers_test import FIELDS as LAYER_FIELDS, edit as layer_edit
 from operation_test import OP, complete, confirm, rollback
 
 PID = 11001
@@ -136,14 +138,14 @@ def cases(api, sql, peaks, browser, base, token, upload):
         assert result['summary'][expected] == 1, (expected, result['rows'])
         return identity
 
-    def export(store, language):
-        options = dict(entity='products', store_id=store, language_id=language, ids=str(pid), format='csv')
-        source = api(EXPORT + 'start', options | {'columns[]': COLUMNS})
+    def export(store, language, product=pid, columns=COLUMNS):
+        options = dict(entity='products', store_id=store, language_id=language, ids=str(product), format='csv')
+        source = api(EXPORT + 'start', options | {'columns[]': columns})
         job = source['job']
         assert source['total'] == 1 and api(EXPORT + 'step', dict(job=job))['done']
         with browser.open(base + EXPORT + 'download&job=' + job + token, timeout=20) as response:
             rows = list(csv.reader(io.StringIO(response.read().decode('utf-8-sig')), delimiter=';'))
-        assert len(rows) == 2 and rows[1][0] == str(pid) and rows[1][-1] == job, rows
+        assert len(rows) == 2 and rows[1][0] == str(product) and rows[1][-1] == job, rows
         return job, rows[1][1:-1]
 
     def fingerprint():
@@ -216,7 +218,66 @@ def cases(api, sql, peaks, browser, base, token, upload):
     print('SCOPE post-commit observer verified both writes and no event on conflict', flush=True)
     assert original == fingerprint()
     sql(f"DELETE FROM oc_seo_url WHERE store_id={shop} AND language_id={en} AND keyword='scope-reserved'")
+    sql("DELETE FROM oc_event WHERE code='exchange_scope_lab'")
+    layers(api, sql, shop, ru, en, check, export, execute)
     cleanup(sql, shop, ru, en, pid)
     assert not sql(f'SELECT product_id FROM oc_product WHERE product_id={pid}')
     assert not sql(f'SELECT store_id FROM oc_store WHERE store_id={shop}')
     print('SCOPE manufacturer binding race blocked the entire row, fixture removed OK', flush=True)
+
+
+def layers(api, sql, shop, ru, en, check, export, execute):
+    """The parent is shared. Its variant is initially available only in the home store."""
+    assert seed(sql, 1) == (en, ru)
+    parent, child = 200001, 300001
+    columns = [*LAYER_FIELDS, 'export_id']
+    sql(f'INSERT INTO oc_product_to_store (product_id,store_id) VALUES ({parent},{shop})')
+
+    def read(store, language):
+        source, fields = export(store, language, parent, LAYER_FIELDS)
+        return source, [int(fields[0]), *map(json.loads, fields[1:])]
+
+    def verify(edited, visible):
+        for store in (0, shop):
+            for language in (ru, en):
+                _, (qty, options, variants, discounts, specials, translations) = read(store, language)
+                assert qty == (90 if edited else 100)
+                assert options == {'400001': {'quantity': 15 if edited else 20, 'price_prefix': '+',
+                                             'price': '6.5000' if edited else '5.0000'}}, options
+                if store == shop and not visible:
+                    assert variants == {}, variants
+                else:
+                    assert variants == {'300001': {'quantity': 25 if edited else 30,
+                                                   'price': '115.0000' if edited else '120.0000'}}, variants
+                for rows, price, minimum in [(discounts, '80.0000', 3), (specials, '89.9000', 1)]:
+                    if edited:
+                        assert len(rows) == 1 and rows[0]['price'] == price and rows[0]['quantity'] == minimum
+                    else:
+                        assert rows == []
+                assert translations['en-gb']['name'] == ('Light 1' if edited else 'Lamp 1')
+                assert translations['ru-ru']['name'] == ('Свет 1' if edited else 'Лампа 1')
+
+    verify(False, False)
+    source, _ = read(shop, ru)
+    check(columns, layer_edit(1, source), 'error')
+    sql(f'INSERT INTO oc_product_to_store (product_id,store_id) VALUES ({child},{shop})')
+    check(columns, layer_edit(1, source), 'conflict')
+    source, _ = read(shop, ru)
+    row = layer_edit(1, source)
+    check(columns, row, 'conflict', store=0)
+    check(columns, row, 'conflict', language=en)
+    plan = api(OP + 'preview', check(columns, row))
+    verify(False, True)
+    applied = execute(plan)
+    verify(True, True)
+    execute(rollback(api, applied))
+    verify(False, True)
+    print('SCOPE 1.2 hidden variant rejected, store/language snapshots, global offers, stock and translations OK', flush=True)
+
+    pending = confirm(api, api(OP + 'preview', check(columns, row)))
+    sql(f'DELETE FROM oc_product_to_store WHERE product_id={child} AND store_id={shop}')
+    result = complete(api, pending)
+    assert result['conflicts'] == 1 and not result['applied'], result
+    verify(False, False)
+    sql(f'DELETE FROM oc_product_to_store WHERE product_id={parent} AND store_id={shop}')
+    print('SCOPE 1.2 removal of variant from selected store blocked the entire pending row OK', flush=True)

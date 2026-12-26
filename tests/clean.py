@@ -34,6 +34,9 @@ UPDATER = '--updater' in sys.argv
 for option in ('--scope', '--updater'):
     if option in sys.argv:
         sys.argv.remove(option)
+ORDER12 = '--order12' in sys.argv
+if ORDER12:
+    sys.argv.remove('--order12')
 LAYERS = '--layers' in sys.argv
 if LAYERS:
     sys.argv.remove('--layers')
@@ -54,7 +57,8 @@ if len(sys.argv) > 2:
     for ext in ('mbstring', 'mysqli', 'gd', 'openssl', 'curl', 'fileinfo', 'zip'):
         if (php_dir / 'ext' / ('php_' + ext + '.dll')).exists():
             PHP.extend(['-d', 'extension=' + ext])
-if LAYERS:
+LAYERS = LAYERS or ORDER12
+if LAYERS or UPDATER:
     PHP += ['-d', 'upload_max_filesize=8M', '-d', 'post_max_size=10M']
 ROUTE = 'extension/ocn_exchange/module/exchange'
 SECRET = secrets.token_hex(9)
@@ -82,7 +86,8 @@ def run(args, **options):
 def test(tmp):
     archive = tmp / 'core.zip'
     if PLATFORM == 're':
-        archive = ROOT.parent / 're/dist/opencart-4.1.0.4.RE1.zip'
+        from platforms import re_archive
+        archive = re_archive()
     else:
         run(['git', '-C', ROOT.parent.parent, 'archive', '--format=zip', '-o', archive, '4.1.0.4', 'upload'])
     with zipfile.ZipFile(archive) as z:
@@ -129,7 +134,7 @@ def test(tmp):
             raise RuntimeError('Cannot verify isolated datadir')
         sql('CREATE DATABASE exchange_lab CHARACTER SET utf8mb4')
         client.append('exchange_lab')
-        http_port = 4140 if DEMO else port() if LAYERS or SCOPE or UPDATER or mysql else 4144 if ACCEPTANCE else 4145 if DETAILS or CALC else {'ai': 4142, 're': 4143, 'all': 4146}.get(PLATFORM, 4141)
+        http_port = 4140 if DEMO else port() if LAYERS or SCOPE or UPDATER or PLATFORM or mysql else 4144 if ACCEPTANCE else 4145 if DETAILS or CALC else 4141
         addr = '127.0.0.1:' + str(http_port)
         with socket.socket() as probe:
             probe.bind(('127.0.0.1', http_port))
@@ -256,7 +261,10 @@ def exercise(base, sql, peaks):
         sql("UPDATE oc_setting SET value='ru-ru' WHERE `key`='config_language_admin'")
         assert api(ROUTE + '.save', dict(status=1, file_days=1, report_days=30, snapshot_days=14))['success']
         if LAYERS:
-            from layers_test import cases
+            if ORDER12:
+                from order12 import cases
+            else:
+                from layers_test import cases
             cases(api, sql, peaks, browser, base, token, DEMO)
             if not DEMO:
                 return

@@ -36,8 +36,9 @@ def cases(api, sql, peaks, browser, base, token, demo):
     assert api(EXPORT+'count', config)['total'] == 0
     assert api(EXPORT+'count', config | {'columns[]': FIELDS})['total'] == total
 
-    def export(fmt, sample=False):
+    def export(fmt, sample=False, expected=total, **filters):
         opts = config | {'columns[]': FIELDS, 'format': fmt}
+        opts.update(filters)
         if sample:
             opts['ids'] = '200001'
         task = api(EXPORT+'start', opts)
@@ -47,7 +48,7 @@ def cases(api, sql, peaks, browser, base, token, demo):
         with browser.open(base + EXPORT + 'download&job=' + job + token, timeout=20) as response:
             data = response.read()
         rows = list(csv.reader(io.StringIO(data.decode('utf-8-sig')), delimiter=';')) if fmt == 'csv' else list(xlsx_rows(data))
-        assert len(rows) == (2 if sample else total+1) and rows[1][-1] == job
+        assert len(rows) == (2 if sample else expected+1) and rows[1][-1] == job
         return job, data, rows
 
     def check(data, count, status, fmt='csv', fields=columns):
@@ -83,6 +84,10 @@ def cases(api, sql, peaks, browser, base, token, demo):
 
     verify(False)
     peaks.write_text('')
+    if not demo and os.getenv("OCN_LAYERS_XLSX") == "1":
+        from layers_xlsx import benchmark
+        benchmark(api, sql, peaks, total, config, FIELDS, export, check, edit, verify)
+        return
     start = time.perf_counter()
     source, original, rows = export('csv')
     elapsed = time.perf_counter()-start
