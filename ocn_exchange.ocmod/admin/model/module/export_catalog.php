@@ -36,9 +36,11 @@ class ExportCatalog extends \Opencart\System\Engine\Model {
 			. ' JOIN ' . DB_PREFIX . 'product_to_store ps ON ps.product_id = p.product_id AND ps.store_id = ' . (int)$filters['store_id']
 			. ' LEFT JOIN ' . DB_PREFIX . 'product_description pd ON pd.product_id = p.product_id AND pd.language_id = ' . (int)$filters['language_id']
 			. ' LEFT JOIN ' . DB_PREFIX . 'manufacturer m ON m.manufacturer_id = p.manufacturer_id'
-			. ' WHERE p.master_id = 0'
-			. ' AND p.product_id NOT IN (SELECT master_id FROM ' . DB_PREFIX . 'product WHERE master_id > 0)'
-			. ' AND p.product_id NOT IN (SELECT product_id FROM ' . DB_PREFIX . 'product_option_value WHERE subtract = 1 AND product_id > 0)';
+			. ' WHERE p.master_id = 0';
+		if (empty($filters['layers'])) {
+			$sql .= ' AND p.product_id NOT IN (SELECT master_id FROM ' . DB_PREFIX . 'product WHERE master_id > 0)'
+				. ' AND p.product_id NOT IN (SELECT product_id FROM ' . DB_PREFIX . 'product_option_value WHERE subtract = 1 AND product_id > 0)';
+		}
 
 		if ($filters['ids']) {
 			$sql .= ' AND p.product_id IN (' . implode(',', array_map('intval', $filters['ids'])) . ')';

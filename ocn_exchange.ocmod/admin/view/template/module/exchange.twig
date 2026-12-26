@@ -19,7 +19,7 @@
         <button type="button" class="nav-link{% if loop.first %} active{% endif %}" id="tab-{{ tab }}" data-bs-toggle="tab" data-bs-target="#exchange-{{ tab }}" role="tab" aria-controls="exchange-{{ tab }}" aria-selected="{{ loop.first ? 'true' : 'false' }}">{{ _context['tab_' ~ tab] }}</button>
       {% endfor %}
     </div>
-    {% set product_details = ['image','images','attributes','meta_title','meta_description','meta_keyword','seo_keyword'] %}
+    {% set product_details = ['image','images','attributes','meta_title','meta_description','meta_keyword','seo_keyword','options','variants','discounts','specials','translations'] %}
     <div class="tab-content">
       <section class="tab-pane active" id="exchange-export" role="tabpanel" aria-labelledby="tab-export">
         {% if not settings.status or not can_export %}
@@ -137,6 +137,7 @@
                   <div class="card-footer small" data-products>
                     {{ help_columns }}
                     <div class="mt-1">{{ help_product_columns }}</div>
+                    <div class="alert alert-warning mt-2 mb-0" data-pair-hint role="status" hidden>{{ help_stock_pair }}</div>
                   </div>
                   <div class="card-footer small" data-categories hidden>{{ text_category_columns }}</div>
                 </div>
@@ -221,6 +222,24 @@
                     <dd class="col-md-9">{{ help_product_seo }} <code>led-lamp</code>.</dd>
                   </dl>
                 </details>
+                <details class="mb-2" data-mode="products" hidden>
+                  <summary class="fw-semibold">{{ text_json_formats }}</summary>
+                  <p class="small mt-2 mb-1">{{ help_json_fields }}</p>
+                  <dl class="row small mt-2 mb-0 text-break">
+                    <dt class="col-md-3">{{ column_options }}</dt>
+                    <dd class="col-md-9">{{ help_product_options }} <code>{"123":{"quantity":7,"price":"2.5000","price_prefix":"+"}}</code></dd>
+                    <dt class="col-md-3">{{ column_variants }}</dt>
+                    <dd class="col-md-9">{{ help_product_variants }} <code>{"55":{"quantity":4,"price":"19.9900"}}</code></dd>
+                    <dt class="col-md-3">{{ column_discounts }} / {{ column_specials }}</dt>
+                    <dd class="col-md-9">
+                      {{ help_product_offers }}
+                      <code>[{"customer_group_id":1,"quantity":2,"priority":1,"type":"F","price":"79.9000","date_start":"2026-01-01","date_end":"2026-12-31"}]</code>
+                      <div class="mt-1">{{ help_offer_defaults }}</div>
+                    </dd>
+                    <dt class="col-md-3">{{ column_translations }}</dt>
+                    <dd class="col-md-9">{{ help_product_translations }} <code>{"ru-ru":{"name":"Лампа","meta_title":"Свет"},"en-gb":{"description":"Lamp"}}</code></dd>
+                  </dl>
+                </details>
                 <p class="text-warning mb-2" data-catalog hidden>{{ text_import_no_delete }}</p>
                 <div class="mb-2">
                   <span role="status" id="import-profile-warning" class="text-warning" hidden></span>
@@ -292,6 +311,8 @@
                     <p data-mode="prices">{{ text_import_help }} {{ text_import_snapshot }}</p>
                     <p data-catalog hidden>{{ text_import_catalog }}</p>
                     <p class="alert alert-warning small" data-mode="products" hidden>{{ text_product_replace }}</p>
+                    <p class="alert alert-warning small" id="import-stock-note" role="status" hidden>{{ help_stock_pair }}</p>
+                    <p class="alert alert-warning small" id="import-translation-note" role="status" hidden>{{ help_translation_overlap }}</p>
                     {% if can_categories %}<p class="form-text" data-mode="products" hidden>{{ text_import_category_hint }}</p>{% endif %}
                     <label for="import-key" class="form-label"><span data-mode="categories" hidden>{{ text_mode_categories }}</span><span data-not-categories>{{ entry_import_key }}</span></label>
                     <select class="form-select mb-3" name="key" id="import-key">

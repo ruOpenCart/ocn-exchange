@@ -2,21 +2,18 @@
   "name": "OCN: Import and Export",
   "description": "Catalog import and export in XLSX and CSV",
   "code": "ocn_exchange",
-  "version": "1.1.0",
+  "version": "1.2.0-beta.1",
   "ocn_schema": {
-    "format": 1, "from": ["1.0.1"],
-    "tables": {
-      "details": {"create": true, "columns": {"job": "string", "product_id": "integer", "payload": "text"}, "indexes": {"by_product": ["job", "product_id"]}},
-      "result": {"create": false, "columns": {"seo_key": "string"}, "indexes": {"by_seo": ["job", "seo_key"]}}
-    }
+    "format": 1, "from": ["1.1.0"],
+    "tables": []
   },
   "author": "OCN",
   "link": "https://github.com/ruOpenCart/ocn-exchange",
   "compatibility": {"opencart_min": "4.1.0.4", "opencart_tested": ["4.1.0.4"], "php_min": "8.1"},
   "ocn": {
     "notice": {
-      "ru-ru": "Импорт может заменить цены, остатки, описания, ссылки на изображения, характеристики, производителя и SEO-данные товаров.",
-      "en-gb": "Imports can replace prices, stock, descriptions, image references, attributes, manufacturer assignments and SEO data."
+      "ru-ru": "Импорт может заменить цены, скидки, акции, остатки товаров, опций и вариантов, переводы, описания, ссылки на изображения, характеристики, производителя и SEO-данные товаров.",
+      "en-gb": "Imports can replace prices, discounts, specials, product, option and variant stock, translations, descriptions, image references, attributes, manufacturer assignments and SEO data."
     },
     "release": {
       "repository": "ruOpenCart/ocn-exchange",

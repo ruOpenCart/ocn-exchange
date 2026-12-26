@@ -137,6 +137,10 @@
         clearResults();
         const values = mapping();
         const has = field => values.includes(field);
+        const stock = has('options') || has('variants');
+        get('stock-note').hidden = mode.value !== 'products' || !stock || (has('options') && has('variants') && has('export_id'));
+        get('translation-note').hidden = mode.value !== 'products' || !has('translations') ||
+            !['name', 'meta_title', 'meta_description', 'meta_keyword'].some(has);
         let valid = has(keyField.value) && (has('price') || has('quantity'));
         if (mode.value === 'products') valid = has(keyField.value) && ['name','price','quantity','category','status', ...details].some(has);
         if (mode.value === 'categories') valid = has('category_id') || has('category_path') || has('name');
@@ -224,6 +228,25 @@
         });
     }
 
+    const jsonColumns = new Set(['options','variants','discounts','specials','translations']);
+
+    function displayValue(key, value) {
+        if (value === '' || value == null) return '—';
+        if (!jsonColumns.has(key)) return String(value);
+        // One record per line keeps matching option IDs and language codes easy to compare.
+        // Preserve the original text for invalid JSON and empty collections.
+        try {
+            const records = JSON.parse(value);
+            const lines = Object.entries(records).map(([id, record]) =>
+                (Array.isArray(records) ? '' : JSON.stringify(id) + ': ') + JSON.stringify(record));
+            if (lines.length) {
+                const [start, end] = Array.isArray(records) ? '[]' : '{}';
+                return start + '\n' + lines.join(',\n') + '\n' + end;
+            }
+        } catch {}
+        return String(value);
+    }
+
     function comparison(row, item) {
         const keys = new Set([...Object.keys(item.before || {}), ...Object.keys(item.after || {})]);
         for (const phase of ['before', 'after']) {
@@ -236,7 +259,7 @@
                 const label = document.createElement('span');
                 label.className = 'text-muted fw-normal';
                 label.textContent = (titles.get(key) || key) + ' · ';
-                line.append(label, value === '' || value == null ? '—' : String(value));
+                line.append(label, displayValue(key, value));
                 line.style.whiteSpace = 'pre-wrap';
                 line.style.overflowWrap = 'anywhere';
                 if (phase === 'after' && value !== item.before?.[key]) line.className = 'fw-semibold';

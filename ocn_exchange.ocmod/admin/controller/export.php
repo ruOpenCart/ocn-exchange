@@ -92,6 +92,8 @@ class Export extends \Opencart\System\Engine\Controller {
 
 	private function filters(array $post, array $options): array {
 		$out = ['entity' => $post['entity'] ?? 'products'];
+		$columns = $post['columns'] ?? [];
+		$out['layers'] = is_array($columns) && (in_array('options', $columns, true) || in_array('variants', $columns, true));
 		if (!in_array($out['entity'], ['products','categories'], true)
 			|| ($out['entity'] === 'categories' && !$this->user->hasPermission('access', 'catalog/category'))) {
 			throw new \DomainException('error_permission');

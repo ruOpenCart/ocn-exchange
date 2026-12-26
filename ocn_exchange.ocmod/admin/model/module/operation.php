@@ -58,7 +58,7 @@ class Operation extends \Opencart\System\Engine\Model {
 			}
 			$extra = $mode === 'categories'
 				? ['category','category_path','category_description','category_to_store','seo_url']
-				: ['product_description','product_code','product_to_store','product_to_category','product_image','product_attribute','seo_url'];
+				: ['product_description','product_code','product_to_store','product_to_category','product_image','product_attribute','seo_url','product_option_value','product_discount'];
 			foreach ([...$extra, 'ocn_exchange_mutex'] as $table) {
 				$tables[] = DB_PREFIX . $table;
 			}
@@ -360,6 +360,9 @@ class Operation extends \Opencart\System\Engine\Model {
 			$row = $rows[$line];
 			$this->refreshUnchanged($row, $check['current']);
 			$row['current'] = $check['current'];
+			if (isset($check['layers_after'])) {
+				$row['meta']['layers']['to'] = array_replace($row['meta']['layers']['to'], $check['layers_after']);
+			}
 			if (isset($check['details_after'])) {
 				$row['meta']['details_after'] = $check['details_after'];
 			}

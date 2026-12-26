@@ -3,7 +3,9 @@ namespace Opencart\Admin\Model\Extension\OcnExchange\Module;
 
 /** Product columns shared by templates, snapshot comparison, profiles and reports. */
 final class DetailFields {
-	public const EXTRA = ['image','images','attributes','meta_title','meta_description','meta_keyword','seo_keyword'];
+	public const STOCK = ['options','variants'];
+	public const LAYERS = [...self::STOCK,'discounts','specials','translations'];
+	public const EXTRA = [...self::LAYERS,'image','images','attributes','meta_title','meta_description','meta_keyword','seo_keyword'];
 	public const ALL = ['manufacturer', ...self::EXTRA];
 	public const REPORT = ['model','sku','name','price','quantity','status','category', ...self::ALL];
 

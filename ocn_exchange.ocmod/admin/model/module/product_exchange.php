@@ -2,6 +2,7 @@
 namespace Opencart\Admin\Model\Extension\OcnExchange\Module;
 
 require_once __DIR__ . '/change.php';
+require_once __DIR__ . '/product_layers.php';
 
 /** Catalog mode only. The operation owns the transaction, journal and cache invalidation. */
 class ProductExchange extends \Opencart\System\Engine\Model {
@@ -54,7 +55,7 @@ class ProductExchange extends \Opencart\System\Engine\Model {
 			$result[$row['product_id']] = [
 				'fields' => ['model' => $this->decode($row['model']), 'price' => (string)$row['price'],
 					'quantity' => (string)$row['quantity'], 'status' => (string)$row['status']],
-				'stores' => [], 'codes' => [], 'categories' => [], 'dependent' => (bool)$row['master_id']
+				'stores' => [], 'codes' => [], 'categories' => [], 'child' => (bool)$row['master_id'], 'dependent' => (bool)$row['master_id']
 			];
 		}
 		$sql = "SELECT product_id,store_id FROM {$p}product_to_store WHERE product_id IN ($list) ORDER BY product_id,store_id" . $suffix;
@@ -198,7 +199,7 @@ class ProductExchange extends \Opencart\System\Engine\Model {
 				}
 			} elseif (!$product || !in_array($store, $product['stores'], true) || !isset($product['fields']['name'])) {
 				$reason = 'px_scope';
-			} elseif ($product['dependent'] || $result['before']['price'] !== $product['fields']['price']
+			} elseif ($product['child'] || $result['before']['price'] !== $product['fields']['price']
 				|| $result['before']['quantity'] !== $product['fields']['quantity']
 				|| (isset($result['identity']) && $result['identity'] !== $product['identity'])) {
 				$reason = 'px_changed';
@@ -243,7 +244,8 @@ class ProductExchange extends \Opencart\System\Engine\Model {
 		}
 		unset($result);
 		$this->load->model(self::PREFIX . 'product_details');
-		return $this->model_extension_ocn_exchange_module_product_details->check($rows, $results, $language, $store);
+		$results = $this->model_extension_ocn_exchange_module_product_details->check($rows, $results, $language, $store);
+		return (new ProductLayers($this->registry))->check($rows, $results, $products, $store);
 	}
 
 	/** A batch always belongs to a single import, store and language. */
@@ -261,6 +263,11 @@ class ProductExchange extends \Opencart\System\Engine\Model {
 		$this->load->model(self::PREFIX . 'product_details');
 		$details = $this->model_extension_ocn_exchange_module_product_details;
 		$checks = $details->guard($rows, $language, $store, $rollback, $preview);
+		$layers = new ProductLayers($this->registry);
+		foreach ($layers->guard($rows, $products, $store, $rollback, $preview) as $line => $guard) {
+			$guard['current'] = ($guard['current'] ?? []) + ($checks[$line]['current'] ?? []);
+			$checks[$line] = $guard + ($checks[$line] ?? []);
+		}
 		$counts = array_count_values($ids);
 		$lookups = $targets = $duplicates = [];
 		foreach ($rows as $line => $row) {
@@ -310,7 +317,8 @@ class ProductExchange extends \Opencart\System\Engine\Model {
 				if (!$reason) {
 					$creates[$line] = $row;
 				}
-			} elseif (!$product || $counts[$id] !== 1 || $product['dependent'] || !isset($current['name'])
+			} elseif (!$product || $counts[$id] !== 1 || $product['child']
+				|| ($product['dependent'] && empty($meta['layers']['stock'])) || !isset($current['name'])
 				|| $meta['identity'] !== $product['identity'] || $meta['stores'] !== $stores
 				|| ($meta['key'] !== 'product_id' && ($matches[$meta['key']][$meta['key_value']] ?? null) !== $id)) {
 				$reason = 'px_changed';
@@ -331,7 +339,7 @@ class ProductExchange extends \Opencart\System\Engine\Model {
 					if (isset($patch['price']) || isset($patch['quantity'])) {
 						$changes[$line] = $row + $meta;
 					}
-					if (isset($patch['name']) || isset($patch['status']) || isset($patch['category']) || isset($checks[$line]['patch'])) {
+					if (isset($patch['name']) || isset($patch['status']) || isset($patch['category']) || isset($checks[$line]['patch']) || isset($checks[$line]['layers'])) {
 						$updates[$line] = $patch + ['product_id' => $id, 'add' => $meta['add']];
 					}
 				}
@@ -382,12 +390,18 @@ class ProductExchange extends \Opencart\System\Engine\Model {
 				// addProduct casts to float. Restore DECIMAL(15,4) from the checked text before commit.
 				$this->update('product', 'price', $prices);
 			}
-			$patches = [];
+			$patches = $nested = [];
 			foreach ($checks as $line => $check) {
+				if (isset($check['layers']) && $results[$line]['status'] === 'applied') {
+					$nested[$line] = $check['layers'];
+				}
 				if (isset($check['patch']) && $results[$line]['status'] === 'applied') {
 					$patches[$line] = $check['patch'];
 					$patches[$line]['id'] = $results[$line]['product_id'];
 				}
+			}
+			foreach ($layers->write($nested, $store) as $line => $values) {
+				$results[$line]['layers_after'] = $values;
 			}
 			if ($patches) {
 				foreach ($details->write($patches, $language, $store) as $line => $generated) {

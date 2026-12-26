@@ -34,6 +34,9 @@ UPDATER = '--updater' in sys.argv
 for option in ('--scope', '--updater'):
     if option in sys.argv:
         sys.argv.remove(option)
+LAYERS = '--layers' in sys.argv
+if LAYERS:
+    sys.argv.remove('--layers')
 DETAILS = '--details' in sys.argv
 if DETAILS:
     sys.argv.remove('--details')
@@ -51,6 +54,8 @@ if len(sys.argv) > 2:
     for ext in ('mbstring', 'mysqli', 'gd', 'openssl', 'curl', 'fileinfo', 'zip'):
         if (php_dir / 'ext' / ('php_' + ext + '.dll')).exists():
             PHP.extend(['-d', 'extension=' + ext])
+if LAYERS:
+    PHP += ['-d', 'upload_max_filesize=8M', '-d', 'post_max_size=10M']
 ROUTE = 'extension/ocn_exchange/module/exchange'
 SECRET = secrets.token_hex(9)
 if DEMO:
@@ -124,7 +129,7 @@ def test(tmp):
             raise RuntimeError('Cannot verify isolated datadir')
         sql('CREATE DATABASE exchange_lab CHARACTER SET utf8mb4')
         client.append('exchange_lab')
-        http_port = 4140 if DEMO else port() if SCOPE or UPDATER or mysql else 4144 if ACCEPTANCE else 4145 if DETAILS or CALC else {'ai': 4142, 're': 4143, 'all': 4146}.get(PLATFORM, 4141)
+        http_port = 4140 if DEMO else port() if LAYERS or SCOPE or UPDATER or mysql else 4144 if ACCEPTANCE else 4145 if DETAILS or CALC else {'ai': 4142, 're': 4143, 'all': 4146}.get(PLATFORM, 4141)
         addr = '127.0.0.1:' + str(http_port)
         with socket.socket() as probe:
             probe.bind(('127.0.0.1', http_port))
@@ -163,7 +168,7 @@ if (str_starts_with($_GET['route'] ?? '', 'extension/ocn_exchange/')) {
                 elif line.strip():
                     raise RuntimeError('Check OpenCart log: ' + re.sub(r'\?.*', '', line[:300]))
         allowed = ['step', 'import upload', 'operation step'] if ACCEPTANCE else (
-            [] if DEMO or SCOPE or UPDATER or DETAILS or CATALOG or PLATFORM in ('core', 'ai', 're') or CALC else ['operation step'])
+            [] if DEMO or LAYERS or SCOPE or UPDATER or DETAILS or CATALOG or PLATFORM in ('core', 'ai', 're') or CALC else ['operation step'])
         assert sorted(expected) == sorted(allowed), ('Unexpected SQL failures', expected)
     finally:
         if server:
@@ -243,13 +248,18 @@ def exercise(base, sql, peaks):
         print(label, 'median %.1f ms p95 %.1f ms SQL %.1f' % (median(samples), sorted(samples)[18], queries / 20), flush=True)
         return page
 
-    if DEMO:
+    if DEMO or LAYERS:
         upload('exchange', ROOT / 'dist/ocn_exchange.ocmod.zip')
         module('exchange', 'install')
         upload('language_russian', ROOT.parent / 'language/dist/ocn_language_russian.ocmod.zip')
         assert api('extension/language.install&extension=ocn_language_russian&code=russian')['success']
         sql("UPDATE oc_setting SET value='ru-ru' WHERE `key`='config_language_admin'")
         assert api(ROUTE + '.save', dict(status=1, file_days=1, report_days=30, snapshot_days=14))['success']
+        if LAYERS:
+            from layers_test import cases
+            cases(api, sql, peaks, browser, base, token, DEMO)
+            if not DEMO:
+                return
         print('http://127.0.0.1:4140/admin/ (tester)', flush=True)
         input('Press Enter to stop and remove the temporary shop. ')
         return

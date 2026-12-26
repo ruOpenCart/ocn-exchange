@@ -80,6 +80,9 @@ class ImportCheck extends \Opencart\System\Engine\Model {
 				$results[$line]['reason'] = 'check_not_found';
 				continue;
 			}
+			if ($catalog && !$products[$id]['master_id'] && isset($snapshots[$job][$id]['details']['options'], $snapshots[$job][$id]['details']['variants'])) {
+				$products[$id]['dependent'] = false;
+			}
 			$result = $this->compare($row, $products[$id], $snapshots[$job][$id] ?? null, $jobs[$job]['active'] ?? false, $decimal);
 			if ($catalog && isset($snapshots[$job][$id])) {
 				$result['source'] = $snapshots[$job][$id] + $jobs[$job];
@@ -183,7 +186,7 @@ class ImportCheck extends \Opencart\System\Engine\Model {
 		}
 		$list = implode(',', array_unique($ids));
 		$p = DB_PREFIX;
-		$sql = "SELECT p.product_id, p.model, p.price, p.quantity, (p.master_id <> 0 OR p.product_id IN
+		$sql = "SELECT p.product_id, p.master_id, p.model, p.price, p.quantity, (p.master_id <> 0 OR p.product_id IN
 			(SELECT master_id FROM {$p}product WHERE master_id IN ($list)) OR p.product_id IN
 			(SELECT product_id FROM {$p}product_option_value WHERE subtract=1 AND product_id IN ($list))) AS dependent
 			FROM {$p}product p WHERE p.product_id IN ($list)";

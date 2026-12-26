@@ -121,10 +121,13 @@ def history(api, state):
 def prepare(api, sql, version):
     """Call after enabling the old package, before replacing any extension files."""
     version = str(version)
-    assert version in ('1.0.0-beta.1', '1.0.0-beta.2', '1.0.0-rc.1', '1.0.0-rc.2', '1.0.0', '1.0.1'), version
+    assert version in ('1.0.0-beta.1', '1.0.0-beta.2', '1.0.0-rc.1', '1.0.0-rc.2', '1.0.0', '1.0.1', '1.1.0'), version
     p = prefix(sql)
-    assert not sql(f"SHOW TABLES LIKE '{p}ocn_exchange_details'")
-    assert not sql(f"SHOW COLUMNS FROM {p}ocn_exchange_result LIKE 'seo_key'")
+    if version == '1.1.0':
+        verify_schema(sql, p)
+    else:
+        assert not sql(f"SHOW TABLES LIKE '{p}ocn_exchange_details'")
+        assert not sql(f"SHOW COLUMNS FROM {p}ocn_exchange_result LIKE 'seo_key'")
     first = int(sql(f'SELECT COALESCE(MAX(product_id),0)+1 FROM {p}product'))
     language = sql(f'SELECT MIN(language_id) FROM {p}language')
     marker = 'UPGR-' + secrets.token_hex(6) + '-'

@@ -59,6 +59,8 @@
     }
 
     function refreshCount() {
+        const selected = key => !!lists.products.querySelector('input[value="' + key + '"]:checked');
+        get('pair-hint').hidden = entity.value !== 'products' || selected('options') === selected('variants');
         const current = ++revision;
         clearTimeout(timer);
         total.textContent = '…';
@@ -204,6 +206,10 @@
     });
 
     get('filters').addEventListener('input', refreshCount);
+    // Selecting either column includes parents and products with separate option stock.
+    lists.products.addEventListener('change', event => {
+        if (['options', 'variants'].includes(event.target.value)) refreshCount();
+    });
     entity.addEventListener('change', updateEntity);
     form.elements.format.addEventListener('change', updateFormat);
     options.disabled = false;

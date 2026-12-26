@@ -5,6 +5,7 @@ use Ocn\Exchange\Csv;
 use Ocn\Exchange\Xlsx;
 
 require_once __DIR__ . '/detail_fields.php';
+require_once __DIR__ . '/product_layers.php';
 
 class ExportJob extends \Opencart\System\Engine\Model {
 	private const PAGE = 500;
@@ -132,6 +133,8 @@ class ExportJob extends \Opencart\System\Engine\Model {
 			$details = $this->model_extension_ocn_exchange_module_product_details->read(
 				array_column($rows, 'product_id'), (int)$config['filters']['language_id'], (int)$config['filters']['store_id'], false, $fields
 			);
+			$details = (new ProductLayers($this->registry))->export($details, array_column($rows, 'product_id'),
+				$fields, (int)$config['filters']['store_id']);
 		}
 		$values = $data = [];
 		$seq = (int)$job['processed'];

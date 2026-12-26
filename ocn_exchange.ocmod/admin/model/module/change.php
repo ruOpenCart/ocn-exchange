@@ -60,7 +60,7 @@ class Change extends \Opencart\System\Engine\Model {
 				$reason = 'change_missing';
 			} elseif ($counts[$id] > 1) {
 				$reason = 'change_duplicate';
-			} elseif ($product['master_id'] || isset($dependent[$id])) {
+			} elseif ($product['master_id'] || (isset($dependent[$id]) && empty($row['layers']['stock']))) {
 				$reason = 'change_dependent';
 			} elseif (isset($row['stores']) && $row['stores'] !== $currentStores) {
 				$reason = 'change_stores';
