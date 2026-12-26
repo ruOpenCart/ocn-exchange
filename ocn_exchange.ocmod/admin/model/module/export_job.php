@@ -4,12 +4,15 @@ namespace Opencart\Admin\Model\Extension\OcnExchange\Module;
 use Ocn\Exchange\Csv;
 use Ocn\Exchange\Xlsx;
 
+require_once __DIR__ . '/detail_fields.php';
+
 class ExportJob extends \Opencart\System\Engine\Model {
 	private const PAGE = 500;
 	private const XLSX_CELLS = 30000;
 	private const XLSX_BYTES = 4194304;
 
 	public function install(): void {
+		DetailFields::install($this->db);
 		$p = DB_PREFIX . 'ocn_exchange_';
 		$this->db->query("CREATE TABLE IF NOT EXISTS {$p}export (
 			job CHAR(32) CHARACTER SET ascii PRIMARY KEY, user_id INT NOT NULL, config MEDIUMTEXT NOT NULL,
@@ -31,7 +34,7 @@ class ExportJob extends \Opencart\System\Engine\Model {
 	}
 
 	public function uninstall(): void {
-		foreach (['part', 'snapshot', 'export'] as $table) {
+		foreach (['part', 'details', 'snapshot', 'export'] as $table) {
 			$this->db->query('DROP TABLE IF EXISTS ' . DB_PREFIX . 'ocn_exchange_' . $table);
 		}
 	}
@@ -42,11 +45,12 @@ class ExportJob extends \Opencart\System\Engine\Model {
 		}
 		$p = DB_PREFIX . 'ocn_exchange_';
 		// The OpenCart MySQLi connection disables foreign key checks, so cleanup must be explicit.
-		foreach (['part' => 'file_until', 'snapshot' => 'snapshot_until'] as $table => $expiry) {
+		foreach (['part' => 'file_until', 'snapshot' => 'snapshot_until', 'details' => 'snapshot_until'] as $table => $expiry) {
 			$this->db->query("DELETE FROM {$p}{$table} WHERE job IN (SELECT job FROM {$p}export WHERE {$expiry} <= UTC_TIMESTAMP()) LIMIT 5000");
 		}
 		$this->db->query("DELETE FROM {$p}export WHERE file_until <= UTC_TIMESTAMP() AND snapshot_until <= UTC_TIMESTAMP()
 			AND NOT EXISTS (SELECT 1 FROM {$p}part p WHERE p.job={$p}export.job)
+			AND NOT EXISTS (SELECT 1 FROM {$p}details d WHERE d.job={$p}export.job)
 			AND NOT EXISTS (SELECT 1 FROM {$p}snapshot s WHERE s.job={$p}export.job) LIMIT 20");
 		$id = bin2hex(random_bytes(16));
 		$owner = (int)$this->user->getId();
@@ -86,7 +90,7 @@ class ExportJob extends \Opencart\System\Engine\Model {
 			if ($job['ready']) {
 				throw new \DomainException('error_export_job');
 			}
-			foreach (['part', 'snapshot', 'export'] as $table) {
+			foreach (['part', 'details', 'snapshot', 'export'] as $table) {
 				$this->db->query('DELETE FROM ' . DB_PREFIX . "ocn_exchange_{$table} WHERE job='$id'");
 			}
 			$this->db->query('COMMIT');
@@ -117,9 +121,18 @@ class ExportJob extends \Opencart\System\Engine\Model {
 		$config = $job['config'];
 		$options = $config['options'];
 		$p = DB_PREFIX . 'ocn_exchange_';
+		$fields = array_values(array_intersect(DetailFields::ALL, array_keys($options['header'])));
+		$limit = $fields ? 100 : self::PAGE;
 		$rows = $config['template'] ? [] : $this->model_extension_ocn_exchange_module_export_catalog->products(
-			$config['filters'], (int)$job['last_id'], $config['max_id'], self::PAGE
+			$config['filters'], (int)$job['last_id'], $config['max_id'], $limit
 		);
+		$details = $snapshots = [];
+		if ($fields && $rows) {
+			$this->load->model('extension/ocn_exchange/module/product_details');
+			$details = $this->model_extension_ocn_exchange_module_product_details->read(
+				array_column($rows, 'product_id'), (int)$config['filters']['language_id'], (int)$config['filters']['store_id'], false, $fields
+			);
+		}
 		$values = $data = [];
 		$seq = (int)$job['processed'];
 		foreach ($rows as $row) {
@@ -129,8 +142,20 @@ class ExportJob extends \Opencart\System\Engine\Model {
 				continue;
 			}
 			$job['last_id'] = (int)$row['product_id'];
-			$fields = [$row['price'], $row['quantity'], $row['model'], $row['sku'], $row['name'], $row['status'], $row['category']];
-			$escaped = array_map(fn($v) => $this->db->escape($v), $fields);
+			if ($fields) {
+				$extra = $details[$job['last_id']] ?? [];
+				if (array_diff($fields, array_keys($extra))) {
+					throw new \DomainException('error_export_changed');
+				}
+				$row = $extra + $row;
+				$json = json_encode($extra, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+				if (strlen($json) > 24576) {
+					throw new \DomainException('error_details_limit');
+				}
+				$snapshots[] = "('$id'," . $job['last_id'] . ",'" . $this->db->escape($json) . "')";
+			}
+			$base = [$row['price'], $row['quantity'], $row['model'], $row['sku'], $row['name'], $row['status'], $row['category']];
+			$escaped = array_map(fn($v) => $this->db->escape($v), $base);
 			$values[] = "('$id'," . $job['last_id'] . ",'" . implode("','", $escaped) . "')";
 			$row['export_id'] = $id;
 			$data[] = array_map(static fn($key) => $row[$key], array_keys($options['header']));
@@ -138,8 +163,11 @@ class ExportJob extends \Opencart\System\Engine\Model {
 		if ($values) {
 			$this->db->query("INSERT INTO {$p}snapshot (job,product_id,price,quantity,model,sku,name,status,category) VALUES " . implode(',', $values));
 		}
+		if ($snapshots) {
+			$this->db->query("INSERT INTO {$p}details (job,product_id,payload) VALUES " . implode(',', $snapshots));
+		}
 		$job['processed'] = $seq + count($rows);
-		$job['ready'] = (int)(count($rows) < self::PAGE || $job['last_id'] >= $config['max_id']);
+		$job['ready'] = (int)(count($rows) < $limit || $job['last_id'] >= $config['max_id']);
 		if ($job['processed'] > $config['total'] || ($job['ready'] && $job['processed'] !== $config['total'])) {
 			throw new \DomainException('error_export_changed');
 		}

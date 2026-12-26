@@ -1,6 +1,8 @@
 <?php
 namespace Opencart\Admin\Model\Extension\OcnExchange\Module;
 
+require_once __DIR__ . '/detail_fields.php';
+
 /** Additive migration from beta.1. beta.2 already has these columns and indexes. */
 class Upgrade extends \Opencart\System\Engine\Model {
 	private const PREFIX = DB_PREFIX . 'ocn_exchange_';
@@ -13,7 +15,8 @@ class Upgrade extends \Opencart\System\Engine\Model {
 		'result' => [
 			'priority' => 'INT NOT NULL DEFAULT 0',
 			'model_hash' => 'BINARY(32) NULL',
-			'sku_hash' => 'BINARY(32) NULL'
+			'sku_hash' => 'BINARY(32) NULL',
+			'seo_key' => 'VARCHAR(191) NULL'
 		],
 		'operation' => [
 			'mode' => "VARCHAR(12) NOT NULL DEFAULT 'prices'",
@@ -27,7 +30,7 @@ class Upgrade extends \Opencart\System\Engine\Model {
 		]
 	];
 	private const INDEXES = [
-		'result' => ['job,model_hash', 'job,sku_hash', 'job,priority,line'],
+		'result' => ['job,model_hash', 'job,sku_hash', 'job,priority,line', 'job,seo_key'],
 		'journal' => ['operation,status,priority,line']
 	];
 
@@ -43,7 +46,9 @@ class Upgrade extends \Opencart\System\Engine\Model {
 		}
 		try {
 			foreach ($this->pending() as $table => $changes) {
-				if ($table === 'profile' || $table === 'mutex') {
+				if ($table === 'details') {
+					DetailFields::install($this->db);
+				} elseif ($table === 'profile' || $table === 'mutex') {
 					// Install only the missing structures, without changing settings or user groups.
 					$model = $table === 'profile' ? 'profile' : 'operation';
 					$this->load->model('extension/ocn_exchange/module/' . $model);
@@ -59,7 +64,7 @@ class Upgrade extends \Opencart\System\Engine\Model {
 
 	/** Inspect actual structures so a retry can continue after any completed DDL statement. */
 	private function pending(): array {
-		$names = [...array_keys(self::COLUMNS), 'profile', 'mutex'];
+		$names = [...array_keys(self::COLUMNS), 'profile', 'mutex', 'details'];
 		$list = implode(',', array_map(fn($name) => "'" . $this->db->escape(self::PREFIX . $name) . "'", $names));
 		$where = "TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ($list)";
 		$columns = $indexes = $pending = [];
@@ -79,9 +84,13 @@ class Upgrade extends \Opencart\System\Engine\Model {
 			}
 			foreach (self::INDEXES[$table] ?? [] as $index) {
 				if (!isset($indexes[$table][$index])) {
-					$pending[$table][] = "ADD INDEX ($index)";
+					$name = $index === 'job,seo_key' ? 'by_seo' : '';
+					$pending[$table][] = "ADD INDEX $name ($index)";
 				}
 			}
+		}
+		if (!isset($columns['details'])) {
+			$pending['details'] = [];
 		}
 		if (!isset($columns['profile'])) {
 			$pending['profile'] = [];

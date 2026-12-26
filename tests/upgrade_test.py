@@ -121,8 +121,10 @@ def history(api, state):
 def prepare(api, sql, version):
     """Call after enabling the old package, before replacing any extension files."""
     version = str(version)
-    assert version in ('1.0.0-beta.1', '1.0.0-beta.2', '1.0.0-rc.1', '1.0.0-rc.2', '1.0.0'), version
+    assert version in ('1.0.0-beta.1', '1.0.0-beta.2', '1.0.0-rc.1', '1.0.0-rc.2', '1.0.0', '1.0.1'), version
     p = prefix(sql)
+    assert not sql(f"SHOW TABLES LIKE '{p}ocn_exchange_details'")
+    assert not sql(f"SHOW COLUMNS FROM {p}ocn_exchange_result LIKE 'seo_key'")
     first = int(sql(f'SELECT COALESCE(MAX(product_id),0)+1 FROM {p}product'))
     language = sql(f'SELECT MIN(language_id) FROM {p}language')
     marker = 'UPGR-' + secrets.token_hex(6) + '-'
@@ -150,9 +152,22 @@ def prepare(api, sql, version):
     return state
 
 
+def verify_schema(sql, p):
+    """The editor migration and a clean install must produce the same additions."""
+    tables = p + 'ocn_exchange_'
+    assert sql("SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() "
+               f"AND TABLE_NAME='{tables}details'") == 'InnoDB'
+    for table, index, columns in [('details', 'by_product', 'job,product_id'), ('result', 'by_seo', 'job,seo_key')]:
+        assert sql("SELECT GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) FROM information_schema.STATISTICS "
+                   f"WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='{tables}{table}' AND INDEX_NAME='{index}'") == columns
+    assert sql(f"SELECT COUNT(payload) FROM {tables}details") == '0'
+    assert sql(f"SELECT COUNT(seo_key) FROM {tables}result") == '0'
+
+
 def verify(api, sql, state):
     """Call in the same clean shop after upgrade and the editor's migration hook."""
     p = state['p']
+    verify_schema(sql, p)
     settings = sql(f"SELECT `key`,value FROM {p}setting WHERE code='module_exchange' AND store_id=0")
     values = dict(line.split('\t', 1) for line in settings.splitlines())
     assert all(values.get('module_exchange_' + key) == str(val) for key, val in RETENTION.items())

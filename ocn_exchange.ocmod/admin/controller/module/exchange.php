@@ -1,6 +1,10 @@
 <?php
 namespace Opencart\Admin\Controller\Extension\OcnExchange\Module;
 
+use Opencart\System\Library\Extension\OcnExchange\Kit\Package;
+
+require_once DIR_EXTENSION . 'ocn_exchange/system/library/kit/package.php';
+
 class Exchange extends \Opencart\System\Engine\Controller {
 	private const ROUTE = 'extension/ocn_exchange/module/exchange';
 	private const MAX_DAYS = ['file_days' => 30, 'report_days' => 365, 'snapshot_days' => 365];
@@ -93,6 +97,7 @@ class Exchange extends \Opencart\System\Engine\Controller {
 		$data['environment'] = $model->environment();
 		$this->load->model('extension/ocn_exchange/kit/version');
 		$data['version_panel'] = $this->model_extension_ocn_exchange_kit_version->panel(self::ROUTE);
+		$data['exchange_revision'] = Package::current()->version();
 
 		$data['ocn_notice'] = (require DIR_EXTENSION . 'ocn_exchange/system/library/kit/notice.php')((string)$this->config->get('config_language_admin'));
 		$data['header'] = $this->load->controller('common/header');

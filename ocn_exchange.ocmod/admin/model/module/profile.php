@@ -1,13 +1,15 @@
 <?php
 namespace Opencart\Admin\Model\Extension\OcnExchange\Module;
 
+require_once __DIR__ . '/detail_fields.php';
+
 class Profile extends \Opencart\System\Engine\Model {
 	private const TABLE = DB_PREFIX . 'ocn_exchange_profile';
 	private const COMMON = ['store_id','language_id','format','delimiter','decimal','columns'];
 	private const IMPORT = ['mode','encoding','sheet','header','key','mapping'];
 	private const EXPORT = ['entity','category_id','subcategories','manufacturer_id','status','stock','name','model','sku','ids'];
 	private const FIELDS = ['product_id','sku','model','name','price','quantity','status','manufacturer','category',
-		'subtract','stock_status_id','date_modified','export_id','category_id','category_path','parent_id','parent_path'];
+		'subtract','stock_status_id','date_modified','export_id','category_id','category_path','parent_id','parent_path', ...DetailFields::EXTRA];
 
 	public function install(): void {
 		$this->db->query('CREATE TABLE IF NOT EXISTS ' . self::TABLE . " (

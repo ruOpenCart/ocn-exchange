@@ -135,6 +135,14 @@ class ImportCheck extends \Opencart\System\Engine\Model {
 		foreach ($this->db->query($sql)->rows as $snapshot) {
 			$result[$snapshot['job']][$snapshot['product_id']] = $snapshot;
 		}
+		if ($catalog) {
+			$sql = 'SELECT job,product_id,payload FROM ' . DB_PREFIX . 'ocn_exchange_details WHERE ' . implode(' OR ', $conditions);
+			foreach ($this->db->query($sql)->rows as $entry) {
+				if (isset($result[$entry['job']][$entry['product_id']])) {
+					$result[$entry['job']][$entry['product_id']]['details'] = json_decode($entry['payload'], true, flags: JSON_THROW_ON_ERROR);
+				}
+			}
+		}
 		return $result;
 	}
 

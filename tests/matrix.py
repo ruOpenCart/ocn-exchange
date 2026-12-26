@@ -13,11 +13,15 @@ CODE = 'ocn_exchange'
 CANDIDATE = ROOT / 'dist/ocn_exchange.ocmod.zip'
 
 
-def baseline():
-    path = ROOT / 'dist/1.0.0' / CANDIDATE.name
-    assert sha256(path.read_bytes()).hexdigest() == '5c66e7f2fdcfb2966499371832b720d7e28b779be26f591b62e287eff4dad0fc'
+def baseline(version):
+    digests = {
+        '1.0.0': '5c66e7f2fdcfb2966499371832b720d7e28b779be26f591b62e287eff4dad0fc',
+        '1.0.1': 'e14de013516cbde2b476cc48aa6047387e6f187829fb875894af091773f9bdf2',
+    }
+    path = ROOT / 'dist' / version / CANDIDATE.name
+    assert sha256(path.read_bytes()).hexdigest() == digests[version]
     with zipfile.ZipFile(path) as archive:
-        assert json.loads(archive.read('install.json'))['version'] == '1.0.0' and not archive.testzip()
+        assert json.loads(archive.read('install.json'))['version'] == version and not archive.testzip()
     return path
 
 
@@ -29,7 +33,7 @@ def digest(web):
 
 
 def matrix(platform, peaks, browser, base, token, api, request, sql, upload, module, bench):
-    from upgrade_test import prepare, verify
+    from upgrade_test import prepare, verify, verify_schema
     from catalog_test import cases
     tmp = peaks.parent
     web = tmp / 'upload'
@@ -37,12 +41,16 @@ def matrix(platform, peaks, browser, base, token, api, request, sql, upload, mod
     assert tmp.name.startswith('ocnx-') and (tmp / 'db').resolve() == Path(sql('SELECT @@datadir')).resolve()
     manifest = json.loads((ROOT / 'ocn_exchange.ocmod/install.json').read_bytes())
     candidate = manifest['version']
-    assert candidate == '1.0.1' and '1.0.0' in manifest['ocn_schema']['from']
+    version = '1.0.1'
+    assert candidate == '1.1.0-beta.1' and version in manifest['ocn_schema']['from']
     checksum = sha256(CANDIDATE.read_bytes()).hexdigest()
     print(platform, 'testing', candidate, checksum, flush=True)
     with zipfile.ZipFile(CANDIDATE) as archive:
-        kit_version = json.loads(archive.read('system/library/kit/kit.json'))['version']
+        kits = {candidate: json.loads(archive.read('system/library/kit/kit.json'))['version']}
         assert json.loads(archive.read('install.json')) == manifest and not archive.testzip()
+    archive = baseline(version)
+    with zipfile.ZipFile(archive) as z:
+        kits[version] = json.loads(z.read('system/library/kit/kit.json'))['version']
     from platforms import activate
     activate(platform, api, sql, upload, request, browser, base)
     original = digest(web)
@@ -63,7 +71,7 @@ def matrix(platform, peaks, browser, base, token, api, request, sql, upload, mod
             assert ('theme' in rows) == (platform != 'core')
             for key, expected, repo, docs in (
                 ('module', version, 'ocn-exchange', 'build/exchange'),
-                ('kit', kit_version, 'ocn-kit', 'projects/ocn/kit'),
+                ('kit', kits[version], 'ocn-kit', 'projects/ocn/kit'),
             ):
                 row = rows[key]
                 assert f'<strong>{expected}</strong>' in row
@@ -71,6 +79,7 @@ def matrix(platform, peaks, browser, base, token, api, request, sql, upload, mod
                 for url in (f'https://github.com/ruOpenCart/{repo}', f'https://opencart.name/{docs}'):
                     assert f'href="{url}" target="_blank" rel="noopener noreferrer"' in row
             assert 'OCN Kit' in rows['kit'] and 'data-ocn-version-check' in rows['module']
+            assert ('<small>' in rows['module'].split('</td>', 1)[0]) == ('-' in version)
             assert 'data-risk=' in panel
         assert 'data-ocn-version-check' in page
         assert 'https://github.com/ruOpenCart/ocn-exchange/releases' in unescape(page)
@@ -88,33 +97,37 @@ def matrix(platform, peaks, browser, base, token, api, request, sql, upload, mod
         assert ROUTE not in request('common/dashboard')
         assert not package.exists() or not any(package.rglob('*.php'))
 
-    version = '1.0.0'
-    archive = baseline()
+    def replace_files(path, expected):
+        # Keep the existing installation, settings and journals on both upgrade hops.
+        with zipfile.ZipFile(path) as z:
+            assert json.loads(z.read('install.json'))['version'] == expected
+            assert all((package / name).resolve().is_relative_to(package.resolve()) for name in z.namelist())
+            z.extractall(package)
+        shutil.copyfile(path, web / 'system/storage/marketplace' / path.name)
+        page = request(ROUTE)
+        if expected not in page or 'form-exchange' not in page:
+            for log in (web / 'system/storage/logs').glob('*.log'):
+                print([line[:160] for line in log.read_text(errors='replace').splitlines() if 'OCN Exchange upgrade' in line])
+            raise AssertionError('Upgrade did not complete')
+        installed(expected)
+
     if platform == 're' and package.is_dir():
-        with zipfile.ZipFile(archive) as z:
+        with zipfile.ZipFile(baseline('1.0.0')) as z:
             assert all((package / name).read_bytes() == z.read(name) for name in z.namelist())
         ident = sql("SELECT extension_install_id FROM oc_extension_install WHERE code='ocn_exchange'")
         assert ident.isdigit()
-        print('Verified bundled Exchange against the published 1.0.0 ZIP', flush=True)
+        if not sql("SELECT extension_id FROM oc_extension WHERE extension='ocn_exchange' AND code='exchange'"):
+            module('exchange', 'install')
+        installed('1.0.0')
+        replace_files(archive, version)
+        print('Verified RE1 bundled Exchange 1.0.0 and upgraded to', version, flush=True)
     else:
         ident = upload('exchange', archive)
-    if not sql("SELECT extension_id FROM oc_extension WHERE extension='ocn_exchange' AND code='exchange'"):
         module('exchange', 'install')
-    installed(version)
+        installed(version)
     assert api(ROUTE + '.save', dict(status=1, file_days=3, report_days=30, snapshot_days=14))['success']
     state = prepare(api, sql, version)
-    # Replace files only. Uninstalling the module here would erase the data being tested.
-    with zipfile.ZipFile(CANDIDATE) as z:
-        assert json.loads(z.read('install.json'))['version'] == candidate
-        assert all((package / name).resolve().is_relative_to(package.resolve()) for name in z.namelist())
-        z.extractall(package)
-    shutil.copyfile(CANDIDATE, web / 'system/storage/marketplace' / CANDIDATE.name)
-    page = request(ROUTE)
-    if candidate not in page or 'form-exchange' not in page:
-        for log in (web / 'system/storage/logs').glob('*.log'):
-            print([line[:160] for line in log.read_text(errors='replace').splitlines() if 'OCN Exchange upgrade' in line])
-        raise AssertionError('Upgrade did not complete')
-    installed(candidate)
+    replace_files(CANDIDATE, candidate)
     verify(api, sql, state)
     if platform == 'all':
         from all_packages import functional
@@ -125,6 +138,7 @@ def matrix(platform, peaks, browser, base, token, api, request, sql, upload, mod
     ident = upload('exchange', CANDIDATE)
     module('exchange', 'install')
     installed(candidate)
+    verify_schema(sql, 'oc_')
     assert api(ROUTE + '.save', dict(status=1, file_days=3, report_days=30, snapshot_days=14))['success']
     bench(platform + ' + Exchange', 'common/dashboard')
     bench(platform + ' editor', ROUTE)

@@ -1,6 +1,8 @@
 <?php
 namespace Opencart\Admin\Model\Extension\OcnExchange\Module;
 
+require_once __DIR__ . '/detail_fields.php';
+
 use Ocn\Exchange\ImportReader;
 use Ocn\Exchange\Csv;
 
@@ -11,7 +13,7 @@ class ImportJob extends \Opencart\System\Engine\Model {
 	private const KEYS = ['product_id', 'sku', 'model'];
 	private const FIELDS = [
 		'prices' => ['product_id','sku','model','price','quantity','export_id'],
-		'products' => ['product_id','sku','model','name','price','quantity','export_id','status','category'],
+		'products' => ['product_id','sku','model','name','price','quantity','export_id','status','category', ...DetailFields::ALL],
 		'categories' => ['category_id','category_path','name','parent_id','parent_path','status']
 	];
 	private const ALIASES = [
@@ -25,6 +27,14 @@ class ImportJob extends \Opencart\System\Engine\Model {
 		'product_id' => ['id', 'product id', 'id товара', 'код товара'],
 		'sku' => ['sku', 'артикул (sku)', 'артикул'],
 		'model' => ['model', 'модель'],
+		'image' => ['image','main image','основное изображение'],
+		'images' => ['images','additional images','дополнительные изображения'],
+		'attributes' => ['attributes','характеристики'],
+		'manufacturer' => ['manufacturer','производитель'],
+		'meta_title' => ['meta title','мета-тег title'],
+		'meta_description' => ['meta description','мета-тег description'],
+		'meta_keyword' => ['meta keyword','meta keywords','мета-тег keywords'],
+		'seo_keyword' => ['seo keyword','ключевое слово seo'],
 		'price' => ['base price', 'price', 'цена', 'базовая цена'],
 		'quantity' => ['quantity', 'stock', 'qty', 'остаток', 'количество'],
 		'export_id' => ['export id', 'id выгрузки']
@@ -47,6 +57,7 @@ class ImportJob extends \Opencart\System\Engine\Model {
 			key_value TEXT NOT NULL, key_hash BINARY(32) NULL, status VARCHAR(12) NOT NULL,
 			reason VARCHAR(64) NOT NULL, warning VARCHAR(64) NOT NULL, comparison TEXT NOT NULL,
 			priority INT NOT NULL DEFAULT 0, model_hash BINARY(32) NULL, sku_hash BINARY(32) NULL,
+			seo_key VARCHAR(191) NULL, INDEX by_seo(job,seo_key),
 			PRIMARY KEY(job,line), INDEX(job,status,line), INDEX(job,product_id), INDEX(job,key_hash),
 			INDEX(job,model_hash), INDEX(job,sku_hash), INDEX(job,priority,line)
 		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
@@ -86,7 +97,7 @@ class ImportJob extends \Opencart\System\Engine\Model {
 	public function template(array $data): void {
 		$mode = $this->mode($data['mode'] ?? '');
 		$fields = match ($mode) {
-			'products' => ['model','sku','name','price','quantity','category','status'],
+			'products' => ['model','sku','name','price','quantity','category','status', ...DetailFields::ALL],
 			'categories' => ['category_path','name','parent_id','parent_path','status','category_id'],
 			default => self::FIELDS['prices']
 		};
@@ -290,7 +301,7 @@ class ImportJob extends \Opencart\System\Engine\Model {
 			}
 		}
 		if ($mode === 'categories' ? !array_intersect(['category_id','category_path','name'], array_keys($used)) :
-			(!isset($used[$key]) || !array_intersect(['price','quantity','status','name','category'], array_keys($used)))) {
+			(!isset($used[$key]) || !array_intersect(['price','quantity','status','name','category', ...DetailFields::ALL], array_keys($used)))) {
 			throw new \DomainException('catalog_mapping');
 		}
 		if (isset($used['category']) && !$this->user->hasPermission('access', 'catalog/category')) {
@@ -319,7 +330,7 @@ class ImportJob extends \Opencart\System\Engine\Model {
 		$rows = [];
 		$bytes = 0;
 		$mode = $config['mode'];
-		$limit = $mode === 'categories' ? 2000 : self::PAGE;
+		$limit = $mode === 'categories' ? 2000 : ($mode === 'products' ? 100 : self::PAGE);
 		foreach ($this->db->query("SELECT line,cells FROM {$p}input WHERE job='$id' AND sheet=$sheet AND line>$last ORDER BY line LIMIT " . $limit)->rows as $row) {
 			$last = (int)$row['line'];
 			$cells = json_decode($row['cells'], true, flags: JSON_THROW_ON_ERROR);
@@ -345,7 +356,7 @@ class ImportJob extends \Opencart\System\Engine\Model {
 			? $this->model_extension_ocn_exchange_module_import_check->check($rows, $config['key'], $config['decimal'])
 			: $this->{'model_extension_ocn_exchange_module_' . $model}->check($rows, $config);
 		$values = [];
-		$insert = "INSERT INTO {$p}result (job,line,product_id,key_value,key_hash,status,reason,warning,comparison,priority,model_hash,sku_hash) VALUES ";
+		$insert = "INSERT INTO {$p}result (job,line,product_id,key_value,key_hash,status,reason,warning,comparison,priority,model_hash,sku_hash,seo_key) VALUES ";
 		foreach ($results as $line => $result) {
 			$key = $rows[$line][$config['key']] ?? '';
 			if ($mode === 'categories' && $key === '') {
@@ -361,6 +372,15 @@ class ImportJob extends \Opencart\System\Engine\Model {
 			} elseif (isset($result['identity'])) {
 				$comparison += ['identity' => $result['identity'], 'key' => $config['key'], 'key_value' => $result['key_value']];
 			}
+			if ($mode === 'products') {
+				$comparison['missing'] = array_values(array_filter(DetailFields::ALL,
+					static fn($field) => isset($rows[$line][$field]) && trim($rows[$line][$field]) === ''));
+				if (strlen(json_encode($comparison, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)) > 30720) {
+					$result['status'] = 'error';
+					$result['reason'] = 'error_details_limit';
+					$comparison = ['before'=>[], 'after'=>[], 'missing'=>$comparison['missing']];
+				}
+			}
 			$json = $this->json($comparison);
 			$priority = (int)($result['order'] ?? 0);
 			$extra = '';
@@ -368,6 +388,10 @@ class ImportJob extends \Opencart\System\Engine\Model {
 				$code = $result['after'][$field] ?? '';
 				$extra .= $mode === 'products' && $result['status'] === 'new' && $code !== '' ? ",UNHEX('" . hash('sha256', $code) . "')" : ',NULL';
 			}
+			$seo = $result['after']['seo_keyword'] ?? '';
+			$extra .= $mode === 'products' && in_array($result['status'], ['changed','new'], true)
+				&& $seo !== '' && $seo !== ($result['before']['seo_keyword'] ?? '')
+				? ",'" . $this->db->escape(basename($seo)) . "'" : ',NULL';
 			$values[] = "('$id',$line,$product,'$value',$hash,'{$result['status']}','{$result['reason']}','{$result['warning']}','$json',$priority$extra)";
 			if (count($values) >= 100) {
 				$this->db->query($insert . implode(',', $values));
@@ -386,7 +410,7 @@ class ImportJob extends \Opencart\System\Engine\Model {
 				$duplicates['key_hash'] = 'IS NOT NULL';
 			}
 			if ($mode === 'products') {
-				$duplicates += ['sku_hash'=>'IS NOT NULL','model_hash'=>'IS NOT NULL'];
+				$duplicates += ['seo_key'=>'IS NOT NULL','sku_hash'=>'IS NOT NULL','model_hash'=>'IS NOT NULL'];
 			}
 			foreach ($duplicates as $field => $condition) {
 				$this->db->query("UPDATE {$p}result r JOIN
@@ -445,6 +469,9 @@ class ImportJob extends \Opencart\System\Engine\Model {
 				foreach ($fields as $field) {
 					array_push($values, (string)($row['before'][$field] ?? ''), (string)($row['after'][$field] ?? ''));
 				}
+				if ($fields === DetailFields::REPORT) {
+					$values[] = implode(' | ', array_map(fn($field) => $this->language->get('column_' . $field), $row['missing'] ?? []));
+				}
 				yield [(string)$last, $row['key_value'], (string)($row['product_id'] ?: ''), ...$values,
 					$this->language->get('text_import_' . $row['status']), trim($row['reason'] . ' ' . $row['warning'])];
 			}
@@ -462,7 +489,7 @@ class ImportJob extends \Opencart\System\Engine\Model {
 			$mode = $this->mode($job['config']['mode']);
 			$fields = match ($mode) {
 				'categories' => ['name','category_path','status'],
-				'products' => ['model','sku','name','price','quantity','status','category'],
+				'products' => DetailFields::REPORT,
 				default => ['price','quantity']
 			};
 			$labels = ['text_import_row', 'text_import_key', $mode === 'categories' ? 'column_category_id' : 'column_product_id'];
@@ -471,6 +498,9 @@ class ImportJob extends \Opencart\System\Engine\Model {
 				foreach (['before', 'after'] as $phase) {
 					$header[] = $this->language->get('column_' . $field) . ' / ' . $this->language->get('text_import_' . $phase);
 				}
+			}
+			if ($mode === 'products') {
+				$header[] = $this->language->get('column_missing_details');
 			}
 			$header[] = $this->language->get('column_result');
 			$header[] = $this->language->get('text_import_reason');

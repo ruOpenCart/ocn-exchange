@@ -19,6 +19,7 @@
         <button type="button" class="nav-link{% if loop.first %} active{% endif %}" id="tab-{{ tab }}" data-bs-toggle="tab" data-bs-target="#exchange-{{ tab }}" role="tab" aria-controls="exchange-{{ tab }}" aria-selected="{{ loop.first ? 'true' : 'false' }}">{{ _context['tab_' ~ tab] }}</button>
       {% endfor %}
     </div>
+    {% set product_details = ['image','images','attributes','meta_title','meta_description','meta_keyword','seo_keyword'] %}
     <div class="tab-content">
       <section class="tab-pane active" id="exchange-export" role="tabpanel" aria-labelledby="tab-export">
         {% if not settings.status or not can_export %}
@@ -111,7 +112,8 @@
               <div class="col-xl-5">
                 <div class="card">
                   <h2 class="card-header h5">{{ text_columns }}</h2>
-                  {% for entity, keys in {'products': ['product_id','sku','model','name','price','quantity','status','manufacturer','category','subtract','stock_status_id','date_modified'], 'categories': ['category_id','category_path','name','parent_id','parent_path','status']} %}
+                  {% set product_columns = ['product_id','sku','model','name','price','quantity','status','manufacturer','category']|merge(product_details)|merge(['subtract','stock_status_id','date_modified']) %}
+                  {% for entity, keys in {'products': product_columns, 'categories': ['category_id','category_path','name','parent_id','parent_path','status']} %}
                   {% if entity == 'categories' %}<template data-category-columns>{% endif %}
                   <ul class="list-group list-group-flush" data-columns>
                     {% for key in keys|filter(key => key != 'category' or can_categories) %}
@@ -132,7 +134,10 @@
                   </ul>
                   {% if entity == 'categories' %}</template>{% endif %}
                   {% endfor %}
-                  <div class="card-footer small" data-products>{{ help_columns }}</div>
+                  <div class="card-footer small" data-products>
+                    {{ help_columns }}
+                    <div class="mt-1">{{ help_product_columns }}</div>
+                  </div>
                   <div class="card-footer small" data-categories hidden>{{ text_category_columns }}</div>
                 </div>
               </div>
@@ -151,7 +156,7 @@
             <a class="btn btn-success mt-2" data-download hidden><i class="fa-solid fa-download" aria-hidden="true"></i> {{ button_get_file }}</a>
           </div>
         </form>
-        <script src="../extension/ocn_exchange/admin/view/javascript/exchange.js" defer></script>
+        <script src="../extension/ocn_exchange/admin/view/javascript/exchange.js?v={{ exchange_revision|url_encode }}" defer></script>
         {% endif %}
       </section>
       <section class="tab-pane" id="exchange-import" role="tabpanel" aria-labelledby="tab-import">
@@ -199,6 +204,23 @@
                     </span>
                   </div>
                 {% endfor %}
+                <details class="mb-2" data-mode="products" hidden>
+                  <summary class="fw-semibold">{{ text_product_formats }}</summary>
+                  <dl class="row small mt-2 mb-0">
+                    <dt class="col-md-3">{{ column_manufacturer }}</dt>
+                    <dd class="col-md-9">{{ help_product_manufacturer }}</dd>
+                    <dt class="col-md-3">{{ column_image }}</dt>
+                    <dd class="col-md-9">{{ help_product_image }} <code>catalog/lamp.jpg</code>.</dd>
+                    <dt class="col-md-3">{{ column_images }}</dt>
+                    <dd class="col-md-9">{{ help_product_images }} <code>catalog/side.jpg | catalog/back.jpg</code>.</dd>
+                    <dt class="col-md-3">{{ column_attributes }}</dt>
+                    <dd class="col-md-9">{{ help_product_attributes }} <code>{"12":"LED","18":"220 V"}</code>.</dd>
+                    <dt class="col-md-3">{{ text_product_meta }}</dt>
+                    <dd class="col-md-9">{{ help_product_meta }}</dd>
+                    <dt class="col-md-3">{{ column_seo_keyword }}</dt>
+                    <dd class="col-md-9">{{ help_product_seo }} <code>led-lamp</code>.</dd>
+                  </dl>
+                </details>
                 <p class="text-warning mb-2" data-catalog hidden>{{ text_import_no_delete }}</p>
                 <div class="mb-2">
                   <span role="status" id="import-profile-warning" class="text-warning" hidden></span>
@@ -256,8 +278,8 @@
                     <template id="import-select">
                       <select class="form-select form-select-sm" name="mapping[]">
                         <option value="">{{ text_import_skip }}</option>
-                        {% for key in ['product_id','sku','model','price','quantity','export_id','name','status','category','category_id','category_path','parent_id','parent_path'] %}
-                          <option value="{{ key }}">{{ _context['column_' ~ key] }}</option>
+                        {% for key in ['product_id','sku','model','price','quantity','export_id','name','status','manufacturer','category']|merge(product_details)|merge(['category_id','category_path','parent_id','parent_path']) %}
+                          <option value="{{ key }}"{% if key == 'manufacturer' or key in product_details %} data-product-detail{% endif %}>{{ _context['column_' ~ key] }}</option>
                         {% endfor %}
                       </select>
                     </template>
@@ -269,6 +291,7 @@
                   <div class="col-lg-5">
                     <p data-mode="prices">{{ text_import_help }} {{ text_import_snapshot }}</p>
                     <p data-catalog hidden>{{ text_import_catalog }}</p>
+                    <p class="alert alert-warning small" data-mode="products" hidden>{{ text_product_replace }}</p>
                     {% if can_categories %}<p class="form-text" data-mode="products" hidden>{{ text_import_category_hint }}</p>{% endif %}
                     <label for="import-key" class="form-label"><span data-mode="categories" hidden>{{ text_mode_categories }}</span><span data-not-categories>{{ entry_import_key }}</span></label>
                     <select class="form-select mb-3" name="key" id="import-key">
@@ -311,6 +334,7 @@
                   </select>
                   <a class="btn btn-outline-primary" id="import-report">{{ button_import_report }}</a>
                 </div>
+                <p class="form-text" id="import-missing-details" data-mode="products" hidden>{{ help_missing_details }}</p>
                 <div class="table-responsive">
                   <table class="table table-bordered align-middle">
                     <thead>
@@ -343,7 +367,7 @@
             </div>
           </fieldset>
         </form>
-        <script src="../extension/ocn_exchange/admin/view/javascript/import.js" defer></script>
+        <script src="../extension/ocn_exchange/admin/view/javascript/import.js?v={{ exchange_revision|url_encode }}" defer></script>
         {% endif %}
       </section>
       <section class="tab-pane" id="exchange-profiles" role="tabpanel" aria-labelledby="tab-profiles">
@@ -379,7 +403,7 @@
             </div>
           </div>
         </div>
-        <script src="../extension/ocn_exchange/admin/view/javascript/profiles.js" defer></script>
+        <script src="../extension/ocn_exchange/admin/view/javascript/profiles.js?v={{ exchange_revision|url_encode }}" defer></script>
         {% endif %}
       </section>
       <section class="tab-pane" id="exchange-history" role="tabpanel" aria-labelledby="tab-history">
@@ -449,7 +473,7 @@
           <div id="operation-plan" hidden>
             <p class="mb-1"><strong>{{ text_operation_stores }}</strong> <span id="operation-stores"></span></p>
             <p>{{ text_operation_expires }} <span id="operation-expires"></span></p>
-            <p class="alert alert-warning" id="operation-scope"><span id="operation-shared">{{ text_operation_shared }}</span> <span id="operation-safe" hidden>{{ text_operation_safe }}</span></p>
+            <p class="alert alert-warning" id="operation-scope"><span id="operation-shared">{{ text_operation_shared }}</span> <span id="operation-products" hidden>{{ text_product_scope }}</span> <span id="operation-safe" hidden>{{ text_operation_safe }}</span></p>
             <p class="alert alert-warning" id="operation-warning" hidden>{{ text_import_external }} <strong id="operation-external"></strong></p>
             <p class="alert alert-warning" id="operation-create-warning" hidden>{{ text_import_new }} <strong id="operation-new"></strong>. {{ text_import_no_delete }}</p>
             <div class="table-responsive mb-3" style="max-height: 30vh">
@@ -498,7 +522,7 @@
           </div>
         </div>
       </dialog>
-      <script src="../extension/ocn_exchange/admin/view/javascript/operations.js" defer></script>
+      <script src="../extension/ocn_exchange/admin/view/javascript/operations.js?v={{ exchange_revision|url_encode }}" defer></script>
       {% endif %}
       <section class="tab-pane" id="exchange-settings" role="tabpanel" aria-labelledby="tab-settings">
         <div class="row g-3">

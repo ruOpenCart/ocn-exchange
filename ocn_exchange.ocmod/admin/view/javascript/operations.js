@@ -112,7 +112,8 @@
             get('create-warning').hidden = !Number(result.new_count);
             get('new').textContent = result.new_count || 0;
             get('scope').hidden = !rollback && result.mode === 'categories';
-            get('shared').hidden = result.mode === 'categories';
+            get('shared').hidden = catalog;
+            get('products').hidden = result.mode !== 'products';
             const blocked = Number(result.excluded) > 0 && !skip;
             const allowed = !blocked && Number(result.total) > 0 && !!result.token;
             summary(result);

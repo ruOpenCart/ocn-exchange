@@ -125,7 +125,7 @@ def cases(api, sql, peaks, browser, base, token):
     api(profile + 'save', dict(config, settings=json.dumps(dict(opts, token='forbidden'))), True)
     assert any(item['id'] == saved and item['name'] == 'Tree A' for item in api(profile + 'list', {})['profiles'])
     for fmt in ('csv', 'xlsx'):
-        for mode, width in (('categories', 6), ('products', 7)):
+        for mode, width in (('categories', 6), ('products', 15)):
             _, template = download(IMPORT + 'template&mode=' + mode + '&format=' + fmt, fmt)
             assert len(template) == 1 and len(template[0]) == width, template
         book, tree = export('categories', columns, fmt, category_id=ids[0], subcategories=1, profile_id=saved)

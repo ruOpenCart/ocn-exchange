@@ -29,6 +29,9 @@ if CALC:
 ACCEPTANCE = '--acceptance' in sys.argv
 if ACCEPTANCE:
     sys.argv.remove('--acceptance')
+DETAILS = '--details' in sys.argv
+if DETAILS:
+    sys.argv.remove('--details')
 CATALOG = '--catalog' in sys.argv
 if CATALOG:
     sys.argv.remove('--catalog')
@@ -104,7 +107,7 @@ def test(tmp):
             raise RuntimeError('Cannot verify isolated datadir')
         sql('CREATE DATABASE exchange_lab CHARACTER SET utf8mb4')
         client.append('exchange_lab')
-        http_port = 4140 if DEMO else 4144 if ACCEPTANCE else 4145 if CALC else {'ai': 4142, 're': 4143, 'all': 4146}.get(PLATFORM, 4141)
+        http_port = 4140 if DEMO else 4144 if ACCEPTANCE else 4145 if DETAILS or CALC else {'ai': 4142, 're': 4143, 'all': 4146}.get(PLATFORM, 4141)
         addr = '127.0.0.1:' + str(http_port)
         with socket.socket() as probe:
             probe.bind(('127.0.0.1', http_port))
@@ -143,7 +146,7 @@ if (str_starts_with($_GET['route'] ?? '', 'extension/ocn_exchange/')) {
                 elif line.strip():
                     raise RuntimeError('Check OpenCart log: ' + re.sub(r'\?.*', '', line[:300]))
         allowed = ['step', 'import upload', 'operation step'] if ACCEPTANCE else (
-            [] if DEMO or CATALOG or PLATFORM in ('core', 'ai', 're') or CALC else ['operation step'])
+            [] if DEMO or DETAILS or CATALOG or PLATFORM in ('core', 'ai', 're') or CALC else ['operation step'])
         assert sorted(expected) == sorted(allowed), ('Unexpected SQL failures', expected)
     finally:
         if server:
@@ -277,6 +280,10 @@ def exercise(base, sql, peaks):
     sql("UPDATE oc_user SET user_group_id=1 WHERE user_id=1")
     assert sql("SELECT value FROM oc_setting WHERE `key`='module_exchange_file_days'") == '7'
     print('Settings and permissions OK', flush=True)
+    if DETAILS:
+        from details_test import cases as details
+        details(api, sql, peaks, browser, base, token)
+        return
     if CALC:
         from calc_test import cases as calc
         calc(api, sql, browser, base, token, CALC)

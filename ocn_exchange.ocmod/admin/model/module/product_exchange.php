@@ -242,7 +242,8 @@ class ProductExchange extends \Opencart\System\Engine\Model {
 			}
 		}
 		unset($result);
-		return $results;
+		$this->load->model(self::PREFIX . 'product_details');
+		return $this->model_extension_ocn_exchange_module_product_details->check($rows, $results, $language, $store);
 	}
 
 	/** A batch always belongs to a single import, store and language. */
@@ -257,6 +258,9 @@ class ProductExchange extends \Opencart\System\Engine\Model {
 		$this->load->model(self::PREFIX . 'import_check');
 		$ids = array_map('intval', array_column($rows, 'product_id'));
 		$products = $this->catalog($ids, $language, !$preview);
+		$this->load->model(self::PREFIX . 'product_details');
+		$details = $this->model_extension_ocn_exchange_module_product_details;
+		$checks = $details->guard($rows, $language, $store, $rollback, $preview);
 		$counts = array_count_values($ids);
 		$lookups = $targets = $duplicates = [];
 		foreach ($rows as $line => $row) {
@@ -284,13 +288,15 @@ class ProductExchange extends \Opencart\System\Engine\Model {
 			$meta = $row['meta'];
 			$product = $products[$id] ?? null;
 			$stores = $row['new'] ? [$store] : ($product['stores'] ?? []);
-			$current = $product['fields'] ?? [];
+			$current = ($product['fields'] ?? []) + ($checks[$line]['current'] ?? []);
 			$reason = '';
 			if ($meta['language_id'] !== $language || $meta['store_id'] !== $store
 				|| (isset($row['stores']) && $row['stores'] !== $stores)) {
 				$reason = 'px_scope';
 			} elseif ($meta['add'] && ($categories[$meta['category']] ?? 0) !== $meta['add']) {
 				$reason = 'px_category';
+			} elseif (isset($checks[$line]['reason'])) {
+				$reason = $checks[$line]['reason'];
 			} elseif ($row['new']) {
 				if ($rollback || $id) {
 					$reason = 'px_no_delete';
@@ -325,7 +331,7 @@ class ProductExchange extends \Opencart\System\Engine\Model {
 					if (isset($patch['price']) || isset($patch['quantity'])) {
 						$changes[$line] = $row + $meta;
 					}
-					if (isset($patch['name']) || isset($patch['status']) || isset($patch['category'])) {
+					if (isset($patch['name']) || isset($patch['status']) || isset($patch['category']) || isset($checks[$line]['patch'])) {
 						$updates[$line] = $patch + ['product_id' => $id, 'add' => $meta['add']];
 					}
 				}
@@ -351,14 +357,42 @@ class ProductExchange extends \Opencart\System\Engine\Model {
 			}
 			if ($creates) {
 				$this->load->model('catalog/product');
-				$prices = [];
-				foreach ($creates as $line => $row) {
-					$id = $this->create($row, $languages, $store);
-					$results[$line]['product_id'] = $id;
-					$prices[$id] = $row['after']['price'];
+				// Stock 4.1.0.4 has a URL for absent product 50. Never inherit or overwrite
+				// orphan URLs. InnoDB does not reuse generated IDs after rollback.
+				for ($attempt = 0; ; $attempt++) {
+					$this->db->query('SAVEPOINT exchange_create');
+					$prices = [];
+					foreach ($creates as $line => $row) {
+						$id = $this->create($row, $languages, $store);
+						$results[$line]['product_id'] = $id;
+						$prices[$id] = $row['after']['price'];
+					}
+					$list = "'" . implode("','", array_keys($prices)) . "'";
+					$occupied = $this->db->query('SELECT seo_url_id FROM ' . DB_PREFIX . "seo_url
+						WHERE `key`='product_id' AND `value` IN ($list) LIMIT 1 FOR UPDATE");
+					if (!$occupied->num_rows) {
+						$this->db->query('RELEASE SAVEPOINT exchange_create');
+						break;
+					}
+					if ($attempt >= 2) {
+						throw new \DomainException('px_seo_exists');
+					}
+					$this->db->query('ROLLBACK TO SAVEPOINT exchange_create');
 				}
 				// addProduct casts to float. Restore DECIMAL(15,4) from the checked text before commit.
 				$this->update('product', 'price', $prices);
+			}
+			$patches = [];
+			foreach ($checks as $line => $check) {
+				if (isset($check['patch']) && $results[$line]['status'] === 'applied') {
+					$patches[$line] = $check['patch'];
+					$patches[$line]['id'] = $results[$line]['product_id'];
+				}
+			}
+			if ($patches) {
+				foreach ($details->write($patches, $language, $store) as $line => $generated) {
+					$results[$line]['details_after'] = $generated;
+				}
 			}
 		}
 		return $results;

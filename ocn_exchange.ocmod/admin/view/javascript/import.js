@@ -17,10 +17,12 @@
     const labels = new Map(Array.from(status.options, option => [option.value, option.text]));
     const mode = get('mode');
     const keyField = get('key');
-    const titles = new Map(Array.from(get('select').content.firstElementChild.options, option => [option.value, option.text]));
+    const options = [...get('select').content.firstElementChild.options];
+    const titles = new Map(options.map(option => [option.value, option.text]));
+    const details = options.filter(option => option.hasAttribute('data-product-detail')).map(option => option.value);
     const allowed = {
         prices: ['product_id', 'sku', 'model', 'price', 'quantity', 'export_id'],
-        products: ['product_id', 'sku', 'model', 'name', 'price', 'quantity', 'status', 'export_id'],
+        products: ['product_id', 'sku', 'model', 'name', 'price', 'quantity', 'status', 'export_id', ...details],
         categories: ['category_id', 'category_path', 'name', 'parent_id', 'parent_path', 'status']
     };
     if (ui.categoryAccess === '1') allowed.products.push('category');
@@ -136,7 +138,7 @@
         const values = mapping();
         const has = field => values.includes(field);
         let valid = has(keyField.value) && (has('price') || has('quantity'));
-        if (mode.value === 'products') valid = has(keyField.value) && ['name','price','quantity','category','status'].some(has);
+        if (mode.value === 'products') valid = has(keyField.value) && ['name','price','quantity','category','status', ...details].some(has);
         if (mode.value === 'categories') valid = has('category_id') || has('category_path') || has('name');
         get('only-existing').hidden = mode.value !== 'products' || keyField.value !== 'product_id';
         for (const select of fields.querySelectorAll('select')) {
@@ -199,7 +201,12 @@
         for (const item of data.rows.slice(0, 20)) {
             const row = sample.tBodies[0].insertRow();
             cell(row, item.number, 'th');
-            for (const value of item.cells) cell(row, value);
+            for (const value of item.cells) {
+                const td = cell(row, value);
+                td.style.whiteSpace = 'pre-wrap';
+                td.style.overflowWrap = 'anywhere';
+                td.style.minWidth = '7rem';
+            }
         }
         if (mode.value !== 'categories') {
             keyField.value = selectedKey || ['product_id', 'sku', 'model'].find(key => values.includes(key)) || 'product_id';
@@ -221,10 +228,17 @@
         const keys = new Set([...Object.keys(item.before || {}), ...Object.keys(item.after || {})]);
         for (const phase of ['before', 'after']) {
             const td = cell(row, keys.size ? '' : '—');
+            td.style.minWidth = '12rem';
+            td.style.verticalAlign = 'top';
             for (const key of keys) {
                 const line = document.createElement('div');
                 const value = item[phase]?.[key];
-                line.textContent = (titles.get(key) || key) + ' · ' + (value === '' || value == null ? '—' : value);
+                const label = document.createElement('span');
+                label.className = 'text-muted fw-normal';
+                label.textContent = (titles.get(key) || key) + ' · ';
+                line.append(label, value === '' || value == null ? '—' : String(value));
+                line.style.whiteSpace = 'pre-wrap';
+                line.style.overflowWrap = 'anywhere';
                 if (phase === 'after' && value !== item.before?.[key]) line.className = 'fw-semibold';
                 td.append(line);
             }
@@ -265,6 +279,8 @@
         const report = new URL(data.report.replaceAll('&amp;', '&'), document.baseURI);
         if (report.origin !== location.origin) throw new Error(ui.failure);
         get('report').href = report.href;
+        if (mode.value === 'products') get('report').setAttribute('aria-describedby', 'import-missing-details');
+        else get('report').removeAttribute('aria-describedby');
         for (const counter of results.querySelectorAll('[data-summary]')) {
             counter.textContent = data.summary[counter.dataset.summary] ?? 0;
         }

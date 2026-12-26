@@ -4,13 +4,17 @@
 
 > **Вы используете это ПО на свой страх и риск. Автор не несёт никакой ответственности**
 >
-> Импорт может перезаписать цены, остатки и описания товаров. Сначала проверьте действие на тестовом магазине. Применяйте изменения в действующем магазине, только если понимаете последствия. Перед опасной операцией сделайте независимую резервную копию файлов и базы данных.
+> Импорт может перезаписать цены, остатки, описания, ссылки на изображения, характеристики, производителя и SEO-данные товаров. Сначала проверьте действие на тестовом магазине. Применяйте изменения в действующем магазине, только если понимаете последствия. Перед опасной операцией сделайте независимую резервную копию файлов и базы данных.
 >
 > **You use this software at your own risk. The author accepts no liability whatsoever.**
 >
-> Imports can overwrite prices, stock and product descriptions. Test the action on a test store first. Proceed on a live store only if you understand the consequences. Make an independent backup of the files and database before any destructive action.
+> Imports can overwrite prices, stock, descriptions, image references, attributes, manufacturer assignments and SEO data. Test the action on a test store first. Proceed on a live store only if you understand the consequences. Make an independent backup of the files and database before any destructive action.
 
-**1.0.1** · OpenCart 4.1.0.4 · PHP 8.1+ · RU / EN
+**1.1.0-beta.1** · тестовая сборка · [форматы, ограничения и замеры](docs/1.1.0-beta.1.md)
+
+В режиме «Товары» можно менять основное изображение и галерею, характеристики, производителя, метатеги и адрес SEO. Перед импортом сохраните прежние пути к изображениям. Заполненный список галереи заменит весь её состав. Пустая ячейка пропускается. Используйте тестовую копию магазина.
+
+**Стабильная версия 1.0.1** · OpenCart 4.1.0.4 · PHP 8.1+ · RU / EN
 
 С версии **1.0.1** после нажатия «Применить изменения» или «Выполнить откат» появляется дополнительный запрос подтверждения. Проверьте список изменений и сохраните независимую резервную копию до подтверждения. При отмене запроса запись не начинается.
 

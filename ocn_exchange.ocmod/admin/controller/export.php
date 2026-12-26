@@ -1,10 +1,13 @@
 <?php
 namespace Opencart\Admin\Controller\Extension\OcnExchange;
 
+use Opencart\Admin\Model\Extension\OcnExchange\Module\DetailFields;
+require_once __DIR__ . '/../model/module/detail_fields.php';
+
 class Export extends \Opencart\System\Engine\Controller {
 	private const MODULE = 'extension/ocn_exchange/module/exchange';
 	private const ROUTE = 'extension/ocn_exchange/export';
-	private const COLUMNS = ['product_id', 'sku', 'model', 'name', 'price', 'quantity', 'status', 'manufacturer', 'category', 'subtract', 'stock_status_id', 'date_modified'];
+	private const COLUMNS = ['product_id', 'sku', 'model', 'name', 'price', 'quantity', 'status', 'category', 'subtract', 'stock_status_id', 'date_modified', ...DetailFields::ALL];
 
 	public function count(): void {
 		$this->handle('count');
