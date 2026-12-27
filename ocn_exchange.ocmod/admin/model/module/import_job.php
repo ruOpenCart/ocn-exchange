@@ -127,6 +127,24 @@ class ImportJob extends \Opencart\System\Engine\Model {
 		if (!in_array($file['error'] ?? null, [UPLOAD_ERR_OK, '0'], true) || !is_uploaded_file($file['tmp_name'])) {
 			throw new \DomainException('error_import_upload');
 		}
+		return $this->stage($file, $data, $settings);
+	}
+
+	/** Called only with a newly created, private file from the scheduler. */
+	public function scheduled(string $path, int $profile, array $data, array $settings): array {
+		$preview = $this->stage(['tmp_name'=>$path, 'name'=>'supplier.' . $data['format']], $data, $settings);
+		$params = array_intersect_key($data, array_flip(['mode','store_id','language_id','mapping','key','decimal','supplier']));
+		$params['profile_id'] = $profile;
+		$state = $this->process('start', $preview['job'], $preview['revision'], $params);
+		$ref = ['job'=>$state['job'], 'revision'=>$state['revision']];
+		while (!$state['done']) {
+			$state = $this->process('step', $ref['job'], $ref['revision'], []);
+		}
+		$summary = $this->process('results', $ref['job'], $ref['revision'], [])['summary'];
+		return $ref + ['rows'=>array_sum($summary), 'issues'=>$summary['error'] + $summary['conflict']];
+	}
+
+	private function stage(array $file, array $data, array $settings): array {
 		require_once DIR_EXTENSION . 'ocn_exchange/system/library/exchange/import_reader.php';
 		$format = strtolower(pathinfo($file['name'], PATHINFO_EXTENSION));
 		$delimiter = $data['delimiter'] ?? ';';

@@ -76,6 +76,17 @@ class Exchange extends \Opencart\System\Engine\Controller {
 		foreach (['list', 'save', 'delete'] as $action) {
 			$data['profile_urls'][$action] = $this->url->link('extension/ocn_exchange/profile.' . $action, $token);
 		}
+		$this->load->language('extension/ocn_exchange/module/schedule');
+		$data['can_schedule'] = $data['can_import'] && $data['can_profiles'] && $data['settings']['status']
+			&& $this->user->hasPermission('access', 'extension/ocn_exchange/schedule')
+			&& $this->user->hasPermission('modify', 'extension/ocn_exchange/schedule')
+			&& $this->user->hasPermission('modify', $import);
+		if ($data['can_schedule']) {
+			$data['schedule_cli'] = 'php "' . DIR_EXTENSION . 'ocn_exchange/system/schedule.php"';
+			foreach (['list','save','toggle','run','delete'] as $action) {
+				$data['schedule_urls'][$action] = $this->url->link('extension/ocn_exchange/schedule.' . $action, $token);
+			}
+		}
 		$data['can_rollback'] = $write && $this->user->hasPermission('modify', $operation);
 		foreach (['preview', 'confirm', 'step', 'pause', 'resume', 'cancel', 'history'] as $action) {
 			$data['operation_urls'][$action] = $this->url->link($operation . '.' . $action, $token);

@@ -15,7 +15,10 @@
     <div class="alert alert-danger" role="alert">{{ upgrade_error }}</div>
     {% else %}
     <div class="nav nav-tabs mb-3" role="tablist" aria-label="{{ heading_title }}">
-      {% for tab in ['export', 'import', 'profiles', 'history', 'settings', 'version'] %}
+      {% set show_schedule = settings.status and can_schedule %}
+      {% set tabs = ['export', 'import', 'profiles'] %}
+      {% if show_schedule %}{% set tabs = tabs|merge(['schedule']) %}{% endif %}
+      {% for tab in tabs|merge(['history', 'settings', 'version']) %}
         <button type="button" class="nav-link{% if loop.first %} active{% endif %}" id="tab-{{ tab }}" data-bs-toggle="tab" data-bs-target="#exchange-{{ tab }}" role="tab" aria-controls="exchange-{{ tab }}" aria-selected="{{ loop.first ? 'true' : 'false' }}">{{ _context['tab_' ~ tab] }}</button>
       {% endfor %}
     </div>
@@ -473,6 +476,112 @@
         <script src="../extension/ocn_exchange/admin/view/javascript/profiles.js?v={{ exchange_revision|url_encode }}" defer></script>
         {% endif %}
       </section>
+      {% if show_schedule %}
+      <section class="tab-pane" id="exchange-schedule" role="tabpanel" aria-labelledby="tab-schedule">
+        <div id="schedule-panel"
+             {% for action in ['list','save','run','toggle','delete'] %}data-url-{{ action }}="{{ schedule_urls[action] }}" {% endfor %}
+             {% for key in ['failure','loading','running','saved','deleted','confirm','empty','enable','disable','invalid','missing'] %}data-{{ key }}="{{ _context['schedule_' ~ key]|e('html_attr') }}" {% endfor %}>
+          <p>{{ schedule_intro }}</p>
+          <div class="alert alert-info">
+            {{ schedule_cron }}
+            <code class="d-block mt-1 text-break">{{ schedule_cli|e }}</code>
+          </div>
+          <div id="schedule-feedback" role="status" aria-live="polite"></div>
+          <div class="row g-3">
+            <div class="col-lg-5">
+              <form class="card" id="form-exchange-schedule" method="post" autocomplete="off">
+                <h2 class="card-header h5">{{ schedule_create }}</h2>
+                <div class="card-body">
+                  <div class="alert alert-info mb-0" id="schedule-no-profiles" hidden>
+                    {{ schedule_first }}
+                    <button type="button" class="btn btn-sm btn-light mt-1" id="schedule-import">{{ tab_import }}</button>
+                  </div>
+                  <fieldset id="schedule-fields" disabled>
+                    <div class="mb-3">
+                      <label for="schedule-profile" class="form-label">{{ schedule_profile }}</label>
+                      <select id="schedule-profile" name="profile_id" class="form-select" required></select>
+                    </div>
+                    <div class="mb-3">
+                      <label for="schedule-url" class="form-label">{{ schedule_url }}</label>
+                      <input id="schedule-url" type="url" name="url" class="form-control" required placeholder="https://supplier.example/price.csv" spellcheck="false" aria-describedby="schedule-url-help"/>
+                      <div class="form-text" id="schedule-url-help">{{ schedule_url_help }}</div>
+                    </div>
+                    <div class="mb-3">
+                      <label for="schedule-secret" class="form-label">{{ schedule_secret }}</label>
+                      <input id="schedule-secret" name="secret" class="form-control" maxlength="32" placeholder="NORTH" pattern="[A-Z][A-Z0-9_]{0,31}" spellcheck="false" aria-describedby="schedule-secret-help"/>
+                      <div class="form-text" id="schedule-secret-help">{{ schedule_secret_help }}</div>
+                      <details class="mt-1 small">
+                        <summary>{{ schedule_env }}</summary>
+                        <p class="my-1">{{ schedule_env_help }}</p>
+                        <code class="d-block text-break">OCN_EXCHANGE_NORTH_ORIGIN=<span id="schedule-origin">https://supplier.example</span></code>
+                        <code class="d-block text-break">OCN_EXCHANGE_NORTH_USER</code>
+                        <code class="d-block text-break">OCN_EXCHANGE_NORTH_PASSWORD</code>
+                      </details>
+                    </div>
+                    <div id="schedule-key" class="mb-3" hidden>
+                      <label for="schedule-pin" class="form-label">{{ schedule_pin }}</label>
+                      <input id="schedule-pin" name="pin" class="form-control" disabled placeholder="SHA256:…" spellcheck="false" aria-describedby="schedule-pin-help"/>
+                      <div class="form-text" id="schedule-pin-help">{{ schedule_pin_help }}</div>
+                    </div>
+                    <div class="mb-3">
+                      <label for="schedule-interval" class="form-label">{{ schedule_interval }}</label>
+                      <select id="schedule-interval" name="interval" class="form-select" aria-describedby="schedule-interval-help">
+                        {% for minutes in [15,60,360,1440] %}
+                          <option value="{{ minutes }}"{% if minutes == 60 %} selected{% endif %}>{{ _context['schedule_every_' ~ minutes] }}</option>
+                        {% endfor %}
+                      </select>
+                      <div class="form-text" id="schedule-interval-help">{{ schedule_interval_help }}</div>
+                    </div>
+                    <div class="form-check mb-3">
+                      <input type="checkbox" class="form-check-input" id="schedule-email" name="email" value="1"/>
+                      <label class="form-check-label" for="schedule-email">{{ schedule_email }}</label>
+                    </div>
+                    <button type="submit" class="btn btn-primary">{{ schedule_add }}</button>
+                  </fieldset>
+                </div>
+              </form>
+            </div>
+            <div class="col-lg-7">
+              <div class="card">
+                <div class="card-header d-flex flex-wrap align-items-center gap-2">
+                  <h2 class="h5 me-auto mb-0">{{ schedule_list }}</h2>
+                  <button type="button" class="btn btn-light" id="schedule-refresh">{{ button_profile_refresh }}</button>
+                </div>
+                <div class="list-group list-group-flush" id="schedule-rows"></div>
+              </div>
+            </div>
+          </div>
+          <template id="schedule-row">
+            <article class="list-group-item p-3">
+              <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+                <h3 class="h5 mb-0 me-auto text-break" data-name></h3>
+                <span class="badge text-bg-secondary" data-disabled hidden>{{ schedule_disabled }}</span>
+                <span class="badge text-bg-secondary" data-state="waiting" hidden>{{ schedule_waiting }}</span>
+                <span class="badge text-bg-success" data-state="ok" hidden>{{ schedule_ok }}</span>
+                <span class="badge text-bg-danger" data-state="error" hidden>{{ schedule_error }}</span>
+              </div>
+              <div class="text-break text-muted" data-source></div>
+              <div class="my-2 d-flex flex-wrap gap-2">
+                <span data-frequency></span>
+                <span data-email hidden><i class="fa-solid fa-envelope" aria-hidden="true"></i> {{ schedule_notify }}</span>
+              </div>
+              <div class="row g-2">
+                <div class="col-sm-6"><div class="text-muted">{{ schedule_last }}</div><span data-last></span></div>
+                <div class="col-sm-6"><div class="text-muted">{{ schedule_next }}</div><span data-next></span></div>
+              </div>
+              <div data-message class="mt-2 text-break"></div>
+              <div class="d-flex flex-wrap gap-2 mt-3">
+                <button type="button" class="btn btn-sm btn-primary" data-review hidden>{{ schedule_review }}</button>
+                <button type="button" class="btn btn-sm btn-outline-primary" data-run>{{ schedule_run }}</button>
+                <button type="button" class="btn btn-sm btn-light" data-toggle></button>
+                <button type="button" class="btn btn-sm btn-outline-danger" data-delete>{{ schedule_delete }}</button>
+              </div>
+            </article>
+          </template>
+        </div>
+        <script src="../extension/ocn_exchange/admin/view/javascript/schedule.js?v={{ exchange_revision|url_encode }}" defer></script>
+      </section>
+      {% endif %}
       <section class="tab-pane" id="exchange-history" role="tabpanel" aria-labelledby="tab-history">
         {% if not can_history %}
           <div class="alert alert-info">{{ text_operation_history_denied }}</div>

@@ -447,6 +447,23 @@
         if (!get('mapping').hidden || !profile) profileNote('');
         clearResults();
     });
+    document.addEventListener('ocn-exchange-review', event => {
+        if (controls.disabled) return;
+        document.getElementById('tab-import').click();
+        if (profile) form.dispatchEvent(new Event('profile-detach'));
+        mode.value = 'products';
+        setSupplier({supplier: '1'});
+        get('file').value = '';
+        updateMode();
+        resetFile();
+        job = event.detail.job;
+        revision = event.detail.revision;
+        status.value = '';
+        run(ui.checking, async () => {
+            await loadPage(1);
+            results.scrollIntoView({block: 'start'});
+        });
+    });
     get('preview').addEventListener('click', preview);
     status.addEventListener('change', () => changePage(1));
     get('prev').addEventListener('click', () => changePage(page - 1));

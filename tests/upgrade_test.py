@@ -121,9 +121,9 @@ def history(api, state):
 def prepare(api, sql, version):
     """Call after enabling the old package, before replacing any extension files."""
     version = str(version)
-    assert version in ('1.0.0-beta.1', '1.0.0-beta.2', '1.0.0-rc.1', '1.0.0-rc.2', '1.0.0', '1.0.1', '1.1.0', '1.2.0'), version
+    assert version in ('1.0.0-beta.1', '1.0.0-beta.2', '1.0.0-rc.1', '1.0.0-rc.2', '1.0.0', '1.0.1', '1.1.0', '1.2.0', '1.3.0'), version
     p = prefix(sql)
-    if version in ('1.1.0', '1.2.0'):
+    if version in ('1.1.0', '1.2.0', '1.3.0'):
         verify_schema(sql, p)
     else:
         assert not sql(f"SHOW TABLES LIKE '{p}ocn_exchange_details'")

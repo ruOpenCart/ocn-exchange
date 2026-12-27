@@ -1,0 +1,19 @@
+<?php
+$_['task_maintenance'] = 'Tasks cannot run during maintenance.';
+$_['task_stopped'] = 'Previous check interrupted. Review the log and restart the task.';
+$_['task_busy'] = 'Another task is running. Try again later.';
+$_['task_storage'] = 'Check storage permissions and free space.';
+$_['task_invalid'] = 'Check the profile, file format and interval.';
+$_['task_profile'] = 'Profile removed or file format changed.';
+$_['task_failed'] = 'Check failed. Review the file and profile settings.';
+$_['task_waiting'] = 'Waiting';
+$_['task_interrupted'] = 'Running or interrupted.';
+$_['task_done'] = 'Checked %d rows. Catalog unchanged.';
+$_['task_issues'] = 'Checked %d rows. Errors and conflicts — %d.';
+$_['task_mail_failed'] = 'Email delivery failed.';
+$_['source_invalid'] = 'Check the address, credential name and fingerprint.';
+$_['source_blocked'] = 'Source address blocked.';
+$_['source_auth'] = 'Check credentials and the configured origin.';
+$_['source_failed'] = 'Secure download failed.';
+$_['source_size'] = 'Empty file or 8 MiB limit exceeded.';
+$_['source_support'] = 'Check protocol and host key support in PHP cURL.';

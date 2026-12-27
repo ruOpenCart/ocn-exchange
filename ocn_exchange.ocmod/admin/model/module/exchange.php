@@ -21,12 +21,12 @@ class Exchange extends \Opencart\System\Engine\Model {
 		$this->load->model('extension/ocn_exchange/module/profile');
 		$this->model_extension_ocn_exchange_module_profile->install();
 		$this->load->model('user/user_group');
-		foreach (['extension/ocn_exchange/export', 'extension/ocn_exchange/import', 'extension/ocn_exchange/operation', 'extension/ocn_exchange/profile'] as $permission) {
+		foreach (['extension/ocn_exchange/export', 'extension/ocn_exchange/import', 'extension/ocn_exchange/operation', 'extension/ocn_exchange/profile', 'extension/ocn_exchange/schedule'] as $permission) {
 			if (!$this->user->hasPermission('access', $permission)) {
 				$this->model_user_user_group->addPermission($this->user->getGroupId(), 'access', $permission);
 			}
 		}
-		foreach (['extension/ocn_exchange/import', 'extension/ocn_exchange/operation'] as $permission) {
+		foreach (['extension/ocn_exchange/import', 'extension/ocn_exchange/operation', 'extension/ocn_exchange/schedule'] as $permission) {
 			if (!$this->user->hasPermission('modify', $permission)) {
 				$this->model_user_user_group->addPermission($this->user->getGroupId(), 'modify', $permission);
 			}
@@ -38,6 +38,8 @@ class Exchange extends \Opencart\System\Engine\Model {
 	}
 
 	public function uninstall(): void {
+		require_once __DIR__ . '/schedule.php';
+		Schedule::purge();
 		$this->load->model('extension/ocn_exchange/kit/setup');
 		$this->model_extension_ocn_exchange_kit_setup->uninstall();
 		$this->load->model('extension/ocn_exchange/module/export_job');
@@ -55,7 +57,7 @@ class Exchange extends \Opencart\System\Engine\Model {
 		foreach ($this->model_user_user_group->getUserGroups() as $group) {
 			$permissions = json_decode($group['permission'], true);
 			foreach (['access', 'modify'] as $type) {
-				foreach ([$route, 'extension/ocn_exchange/export', 'extension/ocn_exchange/import', 'extension/ocn_exchange/operation', 'extension/ocn_exchange/profile'] as $permission) {
+				foreach ([$route, 'extension/ocn_exchange/export', 'extension/ocn_exchange/import', 'extension/ocn_exchange/operation', 'extension/ocn_exchange/profile', 'extension/ocn_exchange/schedule'] as $permission) {
 					if (in_array($permission, $permissions[$type] ?? [], true)) {
 						$this->model_user_user_group->removePermission((int)$group['user_group_id'], $type, $permission);
 					}

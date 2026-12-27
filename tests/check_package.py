@@ -29,7 +29,7 @@ def check(root, allow_prerelease=False):
         for name in names:
             path = PurePosixPath(name)
             assert not path.is_absolute() and '..' not in path.parts and '\\' not in name
-            assert name == 'install.json' or name.startswith(('admin/', 'system/library/'))
+            assert name in ('install.json', 'system/schedule.php') or name.startswith(('admin/', 'system/library/'))
             assert not set(path.parts) & {'vendor', '.git', 'tests', 'storage'}
             assert z.read(name) == expected[name].read_bytes(), name
         lock = json.loads(z.read('system/library/kit/kit.json'))

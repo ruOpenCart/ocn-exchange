@@ -37,6 +37,9 @@ for option in ('--scope', '--updater'):
 SUPPLIER = '--supplier' in sys.argv
 if SUPPLIER:
     sys.argv.remove('--supplier')
+SCHEDULE = '--schedule' in sys.argv
+if SCHEDULE:
+    sys.argv.remove('--schedule')
 ORDER12 = '--order12' in sys.argv
 if ORDER12:
     sys.argv.remove('--order12')
@@ -60,7 +63,7 @@ if len(sys.argv) > 2:
     for ext in ('mbstring', 'mysqli', 'gd', 'openssl', 'curl', 'fileinfo', 'zip'):
         if (php_dir / 'ext' / ('php_' + ext + '.dll')).exists():
             PHP.extend(['-d', 'extension=' + ext])
-LAYERS = LAYERS or ORDER12 or SUPPLIER
+LAYERS = LAYERS or ORDER12 or SUPPLIER or SCHEDULE
 if LAYERS or UPDATER:
     PHP += ['-d', 'upload_max_filesize=8M', '-d', 'post_max_size=10M']
 ROUTE = 'extension/ocn_exchange/module/exchange'
@@ -158,7 +161,8 @@ if (str_starts_with($_GET['route'] ?? '', 'extension/ocn_exchange/')) {
     });
 }
 """)
-        server = sp.Popen(PHP + ['-d', 'auto_prepend_file=' + str(monitor), '-S', addr, '-t', str(web)], cwd=web, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
+        tls = ['-d', 'curl.cainfo=' + str(tmp / 'lab.pem')] if SCHEDULE else []
+        server = sp.Popen(PHP + tls + ['-d', 'auto_prepend_file=' + str(monitor), '-S', addr, '-t', str(web)], cwd=web, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
         time.sleep(.5)
         assert server.poll() is None
         exercise(base + 'admin/index.php?route=', sql, tmp / 'peak.log')
@@ -173,6 +177,8 @@ if (str_starts_with($_GET['route'] ?? '', 'extension/ocn_exchange/')) {
                 injected = re.search(r'OCN Exchange (step|import upload|operation step): Exception mysqli\.php:\d+', line)
                 if injected:
                     expected.append(injected[1])
+                elif SCHEDULE and log.name == 'ocn_exchange.log':
+                    continue  # Failure notifications are checked by schedule_test.
                 elif line.strip():
                     raise RuntimeError('Check OpenCart log: ' + re.sub(r'\?.*', '', line[:300]))
         allowed = ['step', 'import upload', 'operation step'] if ACCEPTANCE else (
@@ -209,7 +215,7 @@ def exercise(base, sql, peaks):
         elif data is not None:
             data = urlencode(data, doseq=True).encode()
         # Installing a full language pack is a separate, long-running setup request.
-        timeout = 120 if route.startswith('extension/language.install&') else 20
+        timeout = 120 if route.startswith(('extension/language.install&', 'extension/ocn_exchange/schedule.run')) else 20
         with browser.open(http.Request(url, data, headers), timeout=timeout) as reply:
             return reply.read().decode('utf-8')
 
@@ -263,6 +269,10 @@ def exercise(base, sql, peaks):
         assert api('extension/language.install&extension=ocn_language_russian&code=russian')['success']
         sql("UPDATE oc_setting SET value='ru-ru' WHERE `key`='config_language_admin'")
         assert api(ROUTE + '.save', dict(status=1, file_days=1, report_days=30, snapshot_days=14))['success']
+        if SCHEDULE:
+            from schedule_test import cases as schedule
+            schedule(api, sql, peaks, browser, base, token, PHP, DEMO, input)
+            return
         if LAYERS:
             if SUPPLIER:
                 from supplier_test import cases

@@ -38,6 +38,15 @@ $files[] = 'admin/model/module/change.php';
 $files[] = 'admin/view/javascript/operations.js';
 $files[] = 'admin/view/javascript/profiles.js';
 $files[] = 'admin/controller/profile.php';
+$files[] = 'admin/controller/schedule.php';
+$files[] = 'admin/model/module/schedule.php';
+$files[] = 'admin/view/javascript/schedule.js';
+$files[] = 'system/schedule.php';
+$files[] = 'system/library/source.php';
+foreach (['ru-ru', 'en-gb'] as $locale) {
+	$files[] = 'admin/language/' . $locale . '/module/schedule.php';
+	$files[] = 'admin/language/' . $locale . '/module/schedule_status.php';
+}
 foreach (['product_exchange', 'product_details', 'product_layers', 'stock_layers', 'offers', 'translations', 'detail_fields', 'supplier', 'supplier_price', 'category_exchange', 'profile', 'upgrade'] as $model) {
 	$files[] = "admin/model/module/$model.php";
 }
