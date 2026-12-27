@@ -112,7 +112,20 @@ class ImportJob extends \Opencart\System\Engine\Model {
 			default => self::FIELDS['prices']
 		};
 		$header = array_map(fn($field) => $this->language->get('column_' . $field), $fields);
-		$format = ($data['format'] ?? '') === 'csv' ? 'csv' : 'xlsx';
+		$format = $data['format'] ?? 'xlsx';
+		if ($format === 'xml' || $format === 'yml') {
+			if ($mode === 'categories' && $format === 'yml') {
+				throw new \DomainException('error_reader_format');
+			}
+			require_once DIR_EXTENSION . 'ocn_exchange/system/library/exchange/xml_export.php';
+			header('Content-Type: application/xml; charset=utf-8');
+			header('Content-Disposition: attachment; filename="template-' . $mode . '.' . $format . '"');
+			header('Cache-Control: private, no-store');
+			header('X-Content-Type-Options: nosniff');
+			echo \Ocn\Exchange\XmlExport::part($format, $fields, [], true, true);
+			return;
+		}
+		$format = $format === 'csv' ? 'csv' : 'xlsx';
 		$mime = $format === 'csv' ? 'text/csv; charset=utf-8' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 		require_once DIR_EXTENSION . 'ocn_exchange/system/library/exchange/bootstrap.php';
 		$writer = $format === 'csv' ? new Csv() : new \Ocn\Exchange\Xlsx();
@@ -149,7 +162,7 @@ class ImportJob extends \Opencart\System\Engine\Model {
 		$format = strtolower(pathinfo($file['name'], PATHINFO_EXTENSION));
 		$delimiter = $data['delimiter'] ?? ';';
 		$encoding = $data['encoding'] ?? 'UTF-8';
-		$reader = new ImportReader($file['tmp_name'], $format, $delimiter, $encoding);
+		$reader = new ImportReader($file['tmp_name'], $format, $delimiter, $encoding, ($data['mode'] ?? '') === 'categories');
 		$sheets = $reader->sheets();
 		$config = compact('format', 'sheets', 'delimiter', 'encoding');
 		$hash = hash_file('sha256', $file['tmp_name']);
@@ -281,6 +294,9 @@ class ImportJob extends \Opencart\System\Engine\Model {
 	private function preview(string $id, array $config, array $data): array {
 		$sheet = filter_var($data['sheet'] ?? 0, FILTER_VALIDATE_INT);
 		$header = filter_var($data['header'] ?? 1, FILTER_VALIDATE_INT);
+		if (in_array($config['format'], ['xml', 'yml'], true) && $header !== 1) {
+			throw new \DomainException('error_import_header');
+		}
 		if ($sheet === false || !isset($config['sheets'][$sheet]) || !$header || $header < 1) {
 			throw new \DomainException('error_import_header');
 		}
@@ -322,7 +338,7 @@ class ImportJob extends \Opencart\System\Engine\Model {
 		if ($mode === 'categories' && $config['total'] > 2000) {
 			throw new \DomainException('catalog_limit');
 		}
-		$decimal = $config['format'] === 'xlsx' ? '.' : ($data['decimal'] ?? '.');
+		$decimal = $config['format'] !== 'csv' ? '.' : ($data['decimal'] ?? '.');
 		if (!$config['total'] || $config['widest'] > count($config['mapping'])) {
 			throw new \DomainException('error_import_structure');
 		}

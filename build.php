@@ -61,7 +61,7 @@ foreach ($kit['files'] as $name => $hash) {
 	}
 	$files[] = $name;
 }
-foreach (['bootstrap', 'csv', 'xlsx', 'import_reader'] as $file) {
+foreach (['bootstrap', 'csv', 'xlsx', 'import_reader', 'xml_reader_table', 'xml_export'] as $file) {
 	$files[] = "system/library/exchange/$file.php";
 }
 foreach ([$dist, $root . $deps] as $directory) {

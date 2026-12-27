@@ -94,6 +94,7 @@
                       <label class="form-label" for="exchange-format">{{ entry_format }}</label>
                       <select id="exchange-format" class="form-select" name="format">
                         <option value="xlsx">XLSX</option><option value="csv">CSV (UTF-8)</option>
+                        <option value="xml">XML</option><option value="yml">YML</option>
                       </select>
                     </div>
                     <div class="col-sm-4" data-csv hidden>
@@ -108,6 +109,7 @@
                         <option value=".">.</option><option value=",">,</option>
                       </select>
                     </div>
+                    <p class="form-text mb-0" data-xml hidden>{{ help_xml }}</p>
                     <p class="form-text mb-0" data-csv hidden>{{ help_csv }}</p>
                   </div>
                 </div>
@@ -240,14 +242,14 @@
                   </div>
                   <p class="form-text mb-2" id="import-supplier-price-help">{{ help_supplier_price }}</p>
                   <span>{{ button_template }}
-                    {% for format in ['xlsx','csv'] %}<a class="ms-2" href="{{ import_urls.template }}&amp;mode=products&amp;supplier=1&amp;format={{ format }}">{{ format|upper }}</a>{% endfor %}
+                    {% for format in ['xlsx','csv','xml','yml'] %}<a class="ms-2" href="{{ import_urls.template }}&amp;mode=products&amp;supplier=1&amp;format={{ format }}">{{ format|upper }}</a>{% endfor %}
                   </span>
                 </fieldset>
                 {% for mode in ['products','categories'] %}
                   <div class="mb-2" data-mode="{{ mode }}" hidden>
                     {{ _context['text_import_' ~ mode] }}
                     <span class="text-nowrap">{{ button_template }}
-                      {% for format in ['xlsx','csv'] %}<a class="ms-2" href="{{ import_urls.template }}&amp;mode={{ mode }}&amp;format={{ format }}">{{ format|upper }}</a>{% endfor %}
+                      {% for format in (mode == 'categories' ? ['xlsx','csv','xml'] : ['xlsx','csv','xml','yml']) %}<a class="ms-2" href="{{ import_urls.template }}&amp;mode={{ mode }}&amp;format={{ format }}">{{ format|upper }}</a>{% endfor %}
                     </span>
                   </div>
                 {% endfor %}
@@ -294,7 +296,7 @@
                 <div class="row g-3 align-items-end">
                   <div class="col-md-6">
                     <label for="import-file" class="form-label">{{ text_file }}</label>
-                    <input class="form-control" type="file" name="file" id="import-file" accept=".xlsx,.csv" required aria-describedby="import-limits"/>
+                    <input class="form-control" type="file" name="file" id="import-file" accept=".xlsx,.csv,.xml,.yml" required aria-describedby="import-limits"/>
                   </div>
                   <div class="col-md-3" data-csv hidden>
                     <label for="import-encoding" class="form-label">{{ entry_import_encoding }}</label>

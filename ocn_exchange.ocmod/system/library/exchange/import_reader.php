@@ -31,7 +31,8 @@ final class ImportReader {
 		private string $path,
 		private string $format,
 		private string $delimiter = ';',
-		private string $encoding = 'UTF-8'
+		private string $encoding = 'UTF-8',
+		private bool $categories = false
 	) {
 		$size = @filesize($path);
 		if (!$size) {
@@ -50,6 +51,9 @@ final class ImportReader {
 				throw new DomainException(self::FORMAT);
 			}
 			$this->names = ['CSV'];
+		} elseif ($format === 'xml' || $format === 'yml') {
+			require_once __DIR__ . '/xml_reader_table.php';
+			$this->names = [strtoupper($format)];
 		} else {
 			throw new DomainException(self::FORMAT);
 		}
@@ -66,6 +70,8 @@ final class ImportReader {
 		}
 		if ($this->format === 'xlsx') {
 			yield from $this->tables[$sheet];
+		} elseif ($this->format !== 'csv') {
+			yield from (new XmlReaderTable($this->path, $this->format, $this->categories))->rows();
 		} else {
 			yield from $this->csv();
 		}

@@ -156,7 +156,7 @@ class Export extends \Opencart\System\Engine\Controller {
 		$format = $post['format'] ?? '';
 		$delimiter = $post['delimiter'] ?? ';';
 		$decimal = $post['decimal'] ?? '.';
-		if (!in_array($format, ['xlsx', 'csv'], true) || !in_array($delimiter, [';', ',', 'tab'], true) || !in_array($decimal, ['.', ','], true)) {
+		if (!in_array($format, ['xlsx', 'csv', 'xml', 'yml'], true) || ($categories && $format === 'yml') || !in_array($delimiter, [';', ',', 'tab'], true) || !in_array($decimal, ['.', ','], true)) {
 			throw new \DomainException('error_export_options');
 		}
 		return compact('header', 'format', 'delimiter', 'decimal');

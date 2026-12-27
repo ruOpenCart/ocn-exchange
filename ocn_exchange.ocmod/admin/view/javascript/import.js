@@ -104,7 +104,7 @@
     }
 
     function format() {
-        return /\.csv$/i.test(get('file').files[0]?.name ?? '') ? 'csv' : 'xlsx';
+        return get('file').files[0]?.name.match(/\.(csv|xml|yml)$/i)?.[1].toLowerCase() ?? 'xlsx';
     }
 
     function supplierActive() {
@@ -193,6 +193,7 @@
         get('sheet').value = data.sheet;
         get('sheet-group').hidden = data.sheets.length < 2;
         get('header').value = data.header;
+        get('header').readOnly = ['xml', 'yml'].includes(format());
         get('total').textContent = data.total;
         headers = data.columns;
         let values = data.mapping;

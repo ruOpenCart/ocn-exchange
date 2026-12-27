@@ -18,7 +18,7 @@ final class Source {
 	private static function endpoint(string $url, string $secret, string $pin): array {
 		// A closed grammar avoids differences between PHP and cURL URL parsing.
 		if (strlen($url) > 2048 || !preg_match(
-			'~\A(https|sftp)://(\[[a-fA-F0-9:.]+\]|[a-zA-Z0-9.-]+)(?::([0-9]+))?(/(?:[a-zA-Z0-9._/-]|%[a-fA-F0-9]{2})+\.(?i:csv|xlsx))\z~',
+			'~\A(https|sftp)://(\[[a-fA-F0-9:.]+\]|[a-zA-Z0-9.-]+)(?::([0-9]+))?(/(?:[a-zA-Z0-9._/-]|%[a-fA-F0-9]{2})+\.(?i:csv|xlsx|xml|yml))\z~',
 			$url, $parts
 		)) {
 			throw new RuntimeException('source_invalid');

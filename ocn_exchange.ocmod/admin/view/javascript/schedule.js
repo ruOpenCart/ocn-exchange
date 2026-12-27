@@ -30,7 +30,7 @@
             return /^(https|sftp):\/\//i.test(url.value) && !/[\s\\?#]/.test(url.value)
                 && !url.value.split('/')[2].includes('@') && parsed.hostname
                 && (!parsed.port || (parsed.protocol === 'sftp:' && parsed.port === '22'))
-                && ['csv', 'xlsx'].includes(format) && parsed.pathname.toLowerCase().endsWith('.' + format);
+                && ['csv', 'xlsx', 'xml', 'yml'].includes(format) && parsed.pathname.toLowerCase().endsWith('.' + format);
         } catch {
             return false;
         }

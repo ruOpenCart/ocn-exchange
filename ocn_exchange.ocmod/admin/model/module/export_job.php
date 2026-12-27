@@ -174,7 +174,12 @@ class ExportJob extends \Opencart\System\Engine\Model {
 		if ($job['processed'] > $config['total'] || ($job['ready'] && $job['processed'] !== $config['total'])) {
 			throw new \DomainException('error_export_changed');
 		}
-		if ($options['format'] === 'csv') {
+		if (in_array($options['format'], ['xml', 'yml'], true)) {
+			require_once DIR_EXTENSION . 'ocn_exchange/system/library/exchange/xml_export.php';
+			$this->part($id, $seq, \Ocn\Exchange\XmlExport::part(
+				$options['format'], array_keys($options['header']), $data, $seq === 0, (bool)$job['ready']
+			));
+		} elseif ($options['format'] === 'csv') {
 			$file = $this->render($options, $data, $seq === 0);
 			$this->part($id, $seq, $seq ? substr($file, 3) : $file);
 		} else {
@@ -231,7 +236,11 @@ class ExportJob extends \Opencart\System\Engine\Model {
 		}
 		$format = $job['config']['options']['format'];
 		$name = $job['config']['template'] ? 'template' : $job['config']['filters']['entity'];
-		$mime = $format === 'csv' ? 'text/csv; charset=utf-8' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+		$mime = match ($format) {
+			'csv' => 'text/csv; charset=utf-8',
+			'xml', 'yml' => 'application/xml; charset=utf-8',
+			default => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+		};
 		header('Content-Type: ' . $mime);
 		header('Content-Disposition: attachment; filename="' . $name . '-' . substr($id, 0, 8) . '.' . $format . '"');
 		header('Cache-Control: private, no-store');

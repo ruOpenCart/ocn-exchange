@@ -85,6 +85,10 @@
     }
 
     function updateEntity() {
+        const format = form.elements.format;
+        format.querySelector('[value="yml"]').disabled = entity.value === 'categories';
+        if (entity.value === 'categories' && format.value === 'yml') format.value = 'xml';
+        updateFormat();
         if (columns !== lists[entity.value]) {
             columns.replaceWith(lists[entity.value]);
             columns = lists[entity.value];
@@ -110,6 +114,7 @@
     });
 
     function updateFormat() {
+        form.querySelector('[data-xml]').hidden = !['xml', 'yml'].includes(form.elements.format.value);
         for (const element of form.querySelectorAll('[data-csv]')) {
             element.hidden = form.elements.format.value !== 'csv';
         }

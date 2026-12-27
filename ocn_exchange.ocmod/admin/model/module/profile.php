@@ -82,7 +82,7 @@ class Profile extends \Opencart\System\Engine\Model {
 			throw new \DomainException('catalog_profile_invalid');
 		}
 		$keys = array_merge(self::COMMON, $kind === 'import' ? self::IMPORT : self::EXPORT);
-		if (array_diff(array_keys($settings), $keys) || !in_array($settings['format'] ?? '', ['xlsx','csv'], true)) {
+		if (array_diff(array_keys($settings), $keys) || !in_array($settings['format'] ?? '', ['xlsx','csv','xml','yml'], true)) {
 			throw new \DomainException('catalog_profile_invalid');
 		}
 		foreach ($settings as $key => $value) {

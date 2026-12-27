@@ -31,7 +31,8 @@ if ACCEPTANCE:
     sys.argv.remove('--acceptance')
 SCOPE = '--scope' in sys.argv
 UPDATER = '--updater' in sys.argv
-for option in ('--scope', '--updater'):
+XML = '--xml' in sys.argv
+for option in ('--scope', '--updater', '--xml'):
     if option in sys.argv:
         sys.argv.remove(option)
 SUPPLIER = '--supplier' in sys.argv
@@ -63,7 +64,7 @@ if len(sys.argv) > 2:
     for ext in ('mbstring', 'mysqli', 'gd', 'openssl', 'curl', 'fileinfo', 'zip'):
         if (php_dir / 'ext' / ('php_' + ext + '.dll')).exists():
             PHP.extend(['-d', 'extension=' + ext])
-LAYERS = LAYERS or ORDER12 or SUPPLIER or SCHEDULE
+LAYERS = LAYERS or ORDER12 or SUPPLIER or SCHEDULE or XML
 if LAYERS or UPDATER:
     PHP += ['-d', 'upload_max_filesize=8M', '-d', 'post_max_size=10M']
 ROUTE = 'extension/ocn_exchange/module/exchange'
@@ -274,7 +275,9 @@ def exercise(base, sql, peaks):
             schedule(api, sql, peaks, browser, base, token, PHP, DEMO, input)
             return
         if LAYERS:
-            if SUPPLIER:
+            if XML:
+                from xml_test import cases
+            elif SUPPLIER:
                 from supplier_test import cases
             elif ORDER12:
                 from order12 import cases
