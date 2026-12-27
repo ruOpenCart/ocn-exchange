@@ -17,7 +17,7 @@ def enable(sql):
     assert not sql("SELECT value FROM oc_setting WHERE `key`='config_mail_engine'")
 
 
-def checkout(base, sql):
+def checkout(base, sql, simple=False):
     """Run the storefront requests with a new guest session. No administrative API or order SQL writes."""
     store = base.split('admin/')[0]
     assert store.startswith('http://127.0.0.1:') and store != base
@@ -35,8 +35,9 @@ def checkout(base, sql):
         return result
 
     previous = int(sql('SELECT COALESCE(MAX(order_id),0) FROM oc_order'))
-    assert 'VX-1' in request('product/product&product_id=300001', page=True)
-    assert request('checkout/cart.add', {'product_id': 300001, 'quantity': 1})['success']
+    product, model = (200001, 'SX-1') if simple else (300001, 'VX-1')
+    assert model in request(f'product/product&product_id={product}', page=True)
+    assert request('checkout/cart.add', {'product_id': product, 'quantity': 1})['success']
     assert 'checkout/register' in request('checkout/checkout', page=True)
     zone = sql("SELECT zone_id FROM oc_zone WHERE country_id=222 AND status=1 ORDER BY zone_id LIMIT 1")
     details = dict(account=0, firstname='Test', lastname='Exchange', email='guest@example.invalid',
@@ -55,6 +56,15 @@ def checkout(base, sql):
     assert redirect.startswith(store) and 'checkout/success' in redirect
     with guest.open(redirect, timeout=30) as response:
         assert 'Your order has been placed' in response.read().decode('utf-8')
+    if simple:
+        order = sql(f"""SELECT o.order_id FROM oc_order o
+            JOIN oc_order_product p USING(order_id)
+            JOIN oc_order_history h ON h.order_id=o.order_id AND h.order_status_id=o.order_status_id
+            WHERE o.order_id>{previous} AND o.order_status_id=1 AND o.customer_id=0
+            AND p.product_id={product} AND p.quantity=1""")
+        assert order.isdigit()
+        print('Guest COD order', order, 'simple product', product, flush=True)
+        return
     order = sql(f"""SELECT o.order_id FROM oc_order o
         JOIN oc_order_product p ON o.order_id=p.order_id
         JOIN oc_order_option v ON v.order_id=o.order_id AND v.order_product_id=p.order_product_id

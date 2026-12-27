@@ -102,8 +102,8 @@ def cases(api, sql, peaks, browser, base, token, demo):
         assert preview['columns'] == HEADERS and preview['mapping'] == MAPPING, preview['mapping']
         return dict(job=preview['job'], revision=preview['revision'])
 
-    def check(preview, expected, count, inline=None):
-        config = dict(scope, **preview, decimal='.', key='supplier_sku', supplier='1')
+    def check(preview, expected, count, inline=None, store='0'):
+        config = dict(scope | {'store_id': store}, **preview, decimal='.', key='supplier_sku', supplier='1')
         config.update(dict(profile_id=profile) if inline is None else inline)
         state = api(IMPORT+'start', config | {'mapping[]': MAPPING})
         ref = dict(job=state['job'], revision=state['revision'])
@@ -206,6 +206,79 @@ def cases(api, sql, peaks, browser, base, token, demo):
         bad[col] = invalid
         check(upload(file([bad])), 'error', 1)
     single = file([one])
+    if os.getenv('OCN_SUPPLIER_ACCEPT') == '1':
+        from order12 import checkout, enable
+        assert total >= 2
+        def save(name, config):
+            return api(PROFILE+'save', dict(name=name, kind='import', settings=json.dumps(config)))['id']
+
+        def apply(ref):
+            return complete(api, confirm(api, api(OP+'preview', ref)))
+
+        def inspect(product, price, stock, categories):
+            actual = sql(f"""SELECT price,quantity,(SELECT GROUP_CONCAT(category_id ORDER BY category_id)
+                FROM oc_product_to_category WHERE product_id={product}) FROM oc_product WHERE product_id={product}""")
+            assert actual.split() == [price, str(stock), categories], actual
+
+        south = settings | dict(markup='10', rounding='down', step='5', sku_map='EXT-001=200002',
+                                category_map=f'{PATHS[1]}=20')
+        other = save('South', south)
+        assert other != profile
+        ref_a, a = check(upload(single), 'changed', 1)
+        ref_b, b = check(upload(single), 'changed', 1, dict(profile_id=other))
+        assert a['product_id'] == 200001 and Decimal(a['after']['price']) == 127
+        assert b['product_id'] == 200002 and Decimal(b['after']['price']) == 110
+        check(upload(file([record(2)])), 'error', 1, dict(profile_id=other))
+        for ref in (ref_b, ref_a):
+            result = apply(ref)
+            assert result['applied'] == 1
+        inspect(200001, '127.0000', 11, '18,25')
+        inspect(200002, '110.0000', 11, '20,25')
+        undo = complete(api, confirm(api, rollback(api, result['operation'])))
+        assert undo['applied'] == 1
+        inspect(200001, '75.0000', 50, '25')
+        inspect(200002, '110.0000', 11, '20,25')
+        remaining = api(PROFILE+'delete', dict(id=other, ocn_risk_ack=1))['profiles']
+        assert not any(p['id'] == other for p in remaining) and saved in remaining
+        print('Two independent suppliers, same SKU and path, reverse apply, isolated rollback and deletion OK', flush=True)
+
+        store = sql("INSERT INTO oc_store SET name='South',url='https://south.invalid/'; SELECT LAST_INSERT_ID()")
+        sql(f"INSERT INTO oc_product_to_store VALUES (200001,{store});"
+            f"INSERT INTO oc_category_to_store (category_id,store_id) VALUES (25,{store})")
+        local = save('Branch', settings | dict(store_id=store))
+        def branch(status):
+            preview = api(IMPORT+'upload', ('branch.csv', single, scope | dict(store_id=store, supplier='1')))
+            ref = dict(job=preview['job'], revision=preview['revision'])
+            return check(ref, status, 1, dict(profile_id=local), store)[0]
+        branch('error')
+        sql(f"INSERT INTO oc_category_to_store (category_id,store_id) VALUES (18,{store})")
+        sql(f"DELETE FROM oc_product_to_store WHERE store_id={store} AND product_id=200001")
+        branch('error')
+        sql(f"INSERT INTO oc_product_to_store (product_id,store_id) VALUES (200001,{store})")
+        result = apply(branch('changed'))
+        assert result['applied'] == 1
+        inspect(200001, '127.0000', 11, '18,25')
+        assert sql('SELECT GROUP_CONCAT(store_id ORDER BY store_id) FROM oc_product_to_store WHERE product_id=200001') == '0,'+store
+        assert complete(api, confirm(api, rollback(api, result['operation'])))['applied'] == 1
+        inspect(200001, '75.0000', 50, '25')
+        print('Store-specific category and product restrictions, global price, membership and undo OK', flush=True)
+
+        enable(sql)
+        def plan():
+            ref, _ = check(upload(single), 'changed', 1)
+            return confirm(api, api(OP+'preview', ref))
+        pending = plan()
+        checkout(base, sql, simple=True)
+        assert complete(api, pending)['conflicts'] == 1
+        inspect(200001, '75.0000', 49, '25')
+        applied = complete(api, plan())
+        assert applied['applied'] == 1
+        pending = confirm(api, rollback(api, applied['operation']))
+        checkout(base, sql, simple=True)
+        assert complete(api, pending)['conflicts'] == 1
+        inspect(200001, '127.0000', 10, '18,25')
+        print('Two storefront orders protected against pending supplier write and rollback', flush=True)
+        return
     fractional = file([[one[0], '101.10', one[2], one[3]]])
     for rounding, price in [('down', '126.25'), ('up', '126.50'), ('nearest', '126.50')]:
         _, row = check(upload(fractional), 'changed', 1, dict(rules, rounding=rounding, step='0.25'))

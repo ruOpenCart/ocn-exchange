@@ -7,11 +7,11 @@ import zipfile
 
 from check_package import check
 from matrix import ROOT, CODE, ROUTE, CANDIDATE, baseline, digest
-from upgrade_test import prepare, verify, verify_schema
+from upgrade_test import PROFILE, prepare, verify, verify_schema
 
 CENTER = 'extension/ocn_updater/other/updater'
-PREVIOUS = '1.1.0'
-TARGET = '1.2.0'
+PREVIOUS = '1.2.0'
+TARGET = '1.3.0'
 UPDATER = ROOT.parent / 'updater/dist/ocn_updater.ocmod.zip'
 
 
@@ -70,12 +70,12 @@ TRANSPORT = r"""
         if ($url === 'https://api.github.com/repos/ruOpenCart/ocn-exchange/releases/latest' && !$file) {
             return file_get_contents($dir . '/release.json');
         }
-        if ($file && $url === 'https://github.com/ruOpenCart/ocn-exchange/releases/download/v1.2.0/ocn_exchange.ocmod.zip') {
+        if ($file && $url === 'https://github.com/ruOpenCart/ocn-exchange/releases/download/v@TARGET@/ocn_exchange.ocmod.zip') {
             $data = file_get_contents($dir . '/ocn_exchange.ocmod.zip');
             if (fwrite($file, $data) === strlen($data)) return '';
         }
         throw new \RuntimeException('network');
-"""
+""".replace('@TARGET@', TARGET)
 
 
 def cases(peaks, browser, base, token, api, request, sql, upload, module):
@@ -141,7 +141,7 @@ def cases(peaks, browser, base, token, api, request, sql, upload, module):
         unchanged()
         applied = post('update', preview)
         installed(new, TARGET)
-        # There is no DDL in 1.2. Check 1.1 tables before opening Exchange.
+        # There is no DDL in 1.3. Check 1.2 tables before opening Exchange.
         verify_schema(sql, 'oc_')
         assert sql("SELECT previous FROM oc_ocn_snapshots WHERE code='ocn_exchange' AND slot='last'") == PREVIOUS
         assert 'data-action="restore"' in row(applied)
@@ -152,6 +152,7 @@ def cases(peaks, browser, base, token, api, request, sql, upload, module):
         serve(tmp, version if version != TARGET else TARGET + '-beta.1', CANDIDATE, sha256(CANDIDATE.read_bytes()).hexdigest())
         assert 'data-action="preview"' not in row(post('refresh'))
         assert not sql("SELECT report FROM oc_ocn_releases WHERE code='ocn_exchange'")
+        print('Prerelease rejected:', version if version != TARGET else TARGET + '-beta.1', flush=True)
         serve(tmp, TARGET, new, checksum)
         page = post('refresh')
         assert TARGET in row(page)
@@ -164,14 +165,24 @@ def cases(peaks, browser, base, token, api, request, sql, upload, module):
         unchanged()
         applied = upgrade(page)
         assert TARGET in request(ROUTE)
+        # Check a supplier profile through a package restore and a second update.
+        rules = dict(mode='products', store_id='0', language_id=state['options']['language_id'],
+                     supplier='1', markup='25', rounding='nearest', step='1',
+                     sku_map=f"EXT={state['first']}", category_map='Test=18',
+                     key='supplier_sku', columns=['External', 'Cost'], mapping=['supplier_sku', 'price'],
+                     format='csv', encoding='UTF-8', delimiter=';', decimal='.', sheet='0', header='1')
+        saved = api(PROFILE + 'save', dict(kind='import', name='Supplier', settings=json.dumps(rules)))
+        supplier = dict(id=saved['id'], kind='import', name='Supplier', settings=rules)
+        assert supplier in api(PROFILE + 'list', {})['profiles']
         restored = post('restore', applied)
         unchanged()
         assert PREVIOUS in request(ROUTE) and 'data-action="restore"' not in row(restored)
+        assert supplier in api(PROFILE + 'list', {})['profiles']
         applied = upgrade(post('refresh'))
+        assert supplier in api(PROFILE + 'list', {})['profiles']
         assert TARGET in request(ROUTE)
         verify(api, sql, state)
-        # Exercise the new columns after updating and verify the data survives a
-        # package restore with no schema changes.
+        # Preserve a 1.2-style export across a second package restore.
         export = 'extension/ocn_exchange/export.'
         args = dict(entity='products', language_id=state['options']['language_id'], store_id=0,
                     ids=str(state['first']), format='csv')
@@ -183,6 +194,8 @@ def cases(peaks, browser, base, token, api, request, sql, upload, module):
         post('restore', applied)
         installed(old, PREVIOUS)
         assert sql(snapshot) == fingerprint
+        assert supplier in api(PROFILE + 'list', {})['profiles']
+        print('Supplier profile, mappings and pricing rules retained across restore and reapply', flush=True)
         assert sha256(new.read_bytes()).hexdigest() == checksum
         if version == TARGET:
             assert new.read_bytes() == CANDIDATE.read_bytes() == (ROOT / 'dist' / TARGET / new.name).read_bytes()

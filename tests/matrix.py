@@ -162,8 +162,12 @@ def matrix(platform, peaks, browser, base, token, api, request, sql, upload, mod
                 sql("INSERT INTO oc_language (name,code,locale,extension,sort_order,status) VALUES ('English','en-gb','en_GB.UTF-8','',2,1)")
             else:
                 sql("UPDATE oc_language SET status=1 WHERE code='en-gb'")
-        from layers_test import cases as layers
-        layers(api, sql, peaks, browser, base, token, False)
+        import os
+        if os.getenv('OCN_SUPPLIER_MATRIX') == '1':
+            from supplier_test import cases as scenario
+        else:
+            from layers_test import cases as scenario
+        scenario(api, sql, peaks, browser, base, token, False)
     print('Exchange DB allocated bytes', sql("SELECT SUM(DATA_LENGTH+INDEX_LENGTH) FROM information_schema.TABLES "
           "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME LIKE 'oc_ocn_exchange_%'"), flush=True)
     remove(ident)
