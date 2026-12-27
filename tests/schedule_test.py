@@ -94,7 +94,7 @@ class Sink(StreamRequestHandler):
 
 
 @contextmanager
-def services(tmp, source, php):
+def services(tmp, source, php, ssh_port=None):
     assert tmp.name.startswith('ocnx-') and tmp.resolve() in source.resolve().parents
     original = source.read_bytes()
     with ThreadingHTTPServer(('127.0.0.1', 0), Feed) as feed, ThreadingTCPServer(('127.0.0.1', 0), Sink) as smtp:
@@ -107,7 +107,10 @@ def services(tmp, source, php):
         # Redirect the single fixture address at the socket layer only.
         marker = b"CURLOPT_PROXY => '',"
         assert original.count(marker) == 1
-        connect = f" CURLOPT_CONNECT_TO => ['{HOST}:443:127.0.0.1:{feed.server_port}'],"
+        routes = [f'{HOST}:443:127.0.0.1:{feed.server_port}']
+        if ssh_port:
+            routes.append(f'{HOST}:22:127.0.0.1:{ssh_port}')
+        connect = f" CURLOPT_CONNECT_TO => {routes!r},"
         threads = [Thread(target=s.serve_forever, daemon=True) for s in (feed, smtp)]
         for thread in threads:
             thread.start()

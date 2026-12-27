@@ -15,6 +15,7 @@ CANDIDATE = ROOT / 'dist/ocn_exchange.ocmod.zip'
 
 def baseline(version):
     digests = {
+        '1.4.0': '9668ed94e050b113cce5433c33933459fcf45439eaa436a5058551ecb14196c7',
         '1.0.0': '5c66e7f2fdcfb2966499371832b720d7e28b779be26f591b62e287eff4dad0fc',
         '1.3.0': '60852abe4ce987aff12097e6c914454d83e2eed33d864bdec709476b9cc1888f',
         '1.2.0': '7cea331b2f1e25cfac0a5a5cffbde1fb598a3513e317cce8839a5266cfada356',
@@ -35,7 +36,7 @@ def digest(web):
             for p in (web / folder).rglob('*') if p.is_file() and p.suffix in ('.php', '.twig', '.js')}
 
 
-def matrix(platform, peaks, browser, base, token, api, request, sql, upload, module, bench, schedule_php=None):
+def matrix(platform, peaks, browser, base, token, api, request, sql, upload, module, bench, schedule_php=None, xml=False):
     from upgrade_test import prepare, verify, verify_schema
     from catalog_test import cases
     tmp = peaks.parent
@@ -44,8 +45,8 @@ def matrix(platform, peaks, browser, base, token, api, request, sql, upload, mod
     assert tmp.name.startswith('ocnx-') and (tmp / 'db').resolve() == Path(sql('SELECT @@datadir')).resolve()
     manifest = json.loads((ROOT / 'ocn_exchange.ocmod/install.json').read_bytes())
     candidate = manifest['version']
-    version = '1.3.0'
-    assert candidate == '1.4.0' and version in manifest['ocn_schema']['from']
+    version = '1.4.0'
+    assert candidate.split('-', 1)[0] == '1.5.0' and version in manifest['ocn_schema']['from']
     checksum = sha256(CANDIDATE.read_bytes()).hexdigest()
     print(platform, 'testing', candidate, checksum, flush=True)
     with zipfile.ZipFile(CANDIDATE) as archive:
@@ -59,12 +60,17 @@ def matrix(platform, peaks, browser, base, token, api, request, sql, upload, mod
     original = digest(web)
     bench(platform + ' baseline', 'common/dashboard')
 
-    def installed(version):
+    def installed(version, locale=None):
         assert sql("SELECT version FROM oc_extension_install WHERE code='ocn_exchange'") == version
         assert sql("SELECT COUNT(*) FROM oc_event WHERE code='ocn_exchange_ocn_menu'") == '1'
         page = request(ROUTE)
         assert 'form-exchange' in page
         panel = page.split('class="ocn-version"', 1)[1].split('</table>', 1)[0]
+        if locale:
+            label, warning = ('Документация', 'Вы используете это ПО на свой страх и риск. Автор не несёт никакой ответственности') if locale == 'ru-ru' else (
+                'Documentation', 'You use this software at your own risk. The author accepts no liability whatsoever.')
+            assert label in panel and warning in unescape(page), locale
+            assert '<option value="xml">XML</option>' in page and '<option value="yml">YML</option>' in page
         if version == '1.0.0':
             value = re.search(r'<td class="fw-semibold">\s*([^<]+)</td>', panel)
             assert value and value[1].strip() == version
@@ -165,7 +171,20 @@ def matrix(platform, peaks, browser, base, token, api, request, sql, upload, mod
             else:
                 sql("UPDATE oc_language SET status=1 WHERE code='en-gb'")
         import os
-        if schedule_php:
+        if xml:
+            from multistore_test import cases as multistore
+            from xml_test import cases as scenario
+            language = sql("SELECT value FROM oc_setting WHERE store_id=0 AND `key`='config_language_admin'")
+            try:
+                for locale in ('en-gb', 'ru-ru'):
+                    sql(f"UPDATE oc_setting SET value='{locale}' WHERE store_id=0 AND `key`='config_language_admin'")
+                    installed(candidate, locale)
+                    print(platform, locale, 'format options, version links and risk warning OK', flush=True)
+            finally:
+                sql(f"UPDATE oc_setting SET value='{language}' WHERE store_id=0 AND `key`='config_language_admin'")
+            multistore(api, sql, browser, base, token, xml=True)
+            scenario(api, sql, peaks, browser, base, token, False)
+        elif schedule_php:
             from schedule_test import cases as schedule
             schedule(api, sql, peaks, browser, base, token, schedule_php, False)
         else:

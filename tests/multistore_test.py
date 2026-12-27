@@ -1,8 +1,10 @@
 """Two stores and two catalog languages in clean.py's disposable original OpenCart shop."""
 import csv
+from html import escape
 import io
 import json
 import re
+from xml.etree import ElementTree as ET
 
 from import_test import IMPORT
 from operation_test import OP, complete, confirm, rollback
@@ -10,7 +12,7 @@ from operation_test import OP, complete, confirm, rollback
 EXPORT = 'extension/ocn_exchange/export.'
 
 
-def cases(api, sql, browser, base, token):
+def cases(api, sql, browser, base, token, xml=False):
     assert sql('SELECT DATABASE()') == 'exchange_lab'
     first = int(sql("SELECT language_id FROM oc_language WHERE code='en-gb'"))
     assert not sql("SELECT language_id FROM oc_language WHERE code='fr-ca'")
@@ -181,3 +183,56 @@ def cases(api, sql, browser, base, token):
         sql(f'INSERT INTO oc_product_to_store (product_id,store_id) VALUES ({both},0)')
     verify('MS Commun', '12.3456', 6)
     print('Multistore permissions, snapshot scope, shared stock, localized edit, rollback and binding race OK', flush=True)
+    if not xml:
+        return
+
+    def document(fmt, options, fields, expected):
+        job = api(EXPORT + 'start', dict(options, format=fmt) | {'columns[]': fields})['job']
+        state = api(EXPORT + 'step', dict(job=job))
+        assert state['done'] and state['processed'] == len(expected)
+        with browser.open(base + EXPORT + 'download&job=' + job + token, timeout=20) as response:
+            assert response.headers.get_content_type() == 'application/xml'
+            root = ET.fromstring(response.read())
+        categories = options['entity'] == 'categories'
+        records = root.findall('category' if categories else 'product' if fmt == 'xml' else 'shop/offers/offer')
+        assert len(records) == len(expected)
+        assert {int(r.findtext(fields[0])): r.findtext(fields[1]) for r in records} == expected
+        if not categories:
+            assert all(r.findtext('export_id') == job for r in records)
+        return root, records
+
+    document('xml', categories, ['category_id', 'category_path'], {parent: root, child: path})
+    document('xml', dict(categories, store_id=0, language_id=first), ['category_id', 'category_path'], {parent: 'MS Root'})
+    api(EXPORT + 'start', dict(categories, format='yml') | {'columns[]': ['category_id']}, True)
+    for fmt in ('xml', 'yml'):
+        columns = ['product_id', 'name', 'price', 'quantity']
+        document(fmt, original, columns, {both: 'MS Shared', main: 'MS Home'})
+        tree, records = document(fmt, products, columns, {both: 'MS Commun', north: 'MS Nord'})
+        title = 'MS Édité & <test> ' + fmt
+        record = next(r for r in records if int(r.findtext('product_id')) == both)
+        record.find('name').text = title
+        record.find('price').text = '15.1250'
+        record.find('quantity').text = '0'
+        payload = ET.tostring(tree, encoding='utf-8', xml_declaration=True)
+
+        def compare(store, language):
+            scope = dict(mode='products', store_id=store, language_id=language)
+            data = api(IMPORT + 'upload', ('multi.' + fmt, payload, scope))
+            assert data['mapping'] == ([''] if fmt == 'yml' else []) + columns + ['export_id']
+            begin = dict(scope, job=data['job'], revision=data['revision'], key='product_id', decimal='.')
+            info = api(IMPORT + 'start', begin | {'mapping[]': data['mapping']})
+            ref = dict(job=info['job'], revision=info['revision'])
+            assert api(IMPORT + 'step', ref)['done']
+            return ref, api(IMPORT + 'results', ref)['summary']
+
+        for wrong in ((0, second), (shop, first)):
+            _, summary = compare(*wrong)
+            assert summary['changed'] == 0 and summary['conflict'] >= 1, summary
+        ref, summary = compare(shop, second)
+        assert summary['changed'] == summary['unchanged'] == 1, summary
+        state = apply(preview(ref, {0, shop}))
+        verify(escape(title), '15.1250', 0)
+        document(fmt, products, columns, {both: title, north: 'MS Nord'})
+        apply(rollback(api, state['operation']))
+        verify('MS Commun', '12.3456', 6)
+        print(fmt, 'multistore filters, scope, localized name and global price/quantity rollback OK', flush=True)

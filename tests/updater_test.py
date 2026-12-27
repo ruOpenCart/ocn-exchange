@@ -1,18 +1,20 @@
 """Offline HTTP integration with OCN Updater. Only for clean.py's disposable shop."""
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import re
 import zipfile
 
 from check_package import check
+from import_test import IMPORT, validate
 from matrix import ROOT, CODE, ROUTE, CANDIDATE, baseline, digest
 from upgrade_test import PROFILE, prepare, verify, verify_schema
 
 CENTER = 'extension/ocn_updater/other/updater'
-PREVIOUS = '1.3.0'
-TARGET = '1.4.0'
-UPDATER = ROOT.parent / 'updater/dist/ocn_updater.ocmod.zip'
+PREVIOUS = '1.4.0'
+TARGET = '1.5.0'
+UPDATER = Path(os.environ.get('OCN_UPDATER_ZIP', ROOT.parent / 'updater/dist/ocn_updater.ocmod.zip'))
 
 
 def fixture(tmp):
@@ -100,6 +102,12 @@ def cases(peaks, browser, base, token, api, request, sql, upload, module):
     saved = api(PROFILE + 'save', dict(kind='import', name='Supplier', settings=json.dumps(rules)))
     supplier = dict(id=saved['id'], kind='import', name='Supplier', settings=rules)
     assert supplier in api(PROFILE + 'list', {})['profiles']
+    route = 'extension/ocn_exchange/schedule'
+    panel = 'id="schedule-panel"'
+    assert panel in request(ROUTE)
+    config = dict(profile_id=saved['id'], url='https://93.184.216.34/feed.csv', interval=60)
+    task, = api(route + '.save', config)['schedules']
+    assert task['enabled'] and task['status'] == 'waiting' and task['next']
     upload('updater', UPDATER)
     assert api('extension/other.install&extension=ocn_updater&code=updater')['success']
     source = web / 'extension/ocn_updater/system/library/github.php'
@@ -150,11 +158,41 @@ def cases(peaks, browser, base, token, api, request, sql, upload, module):
         unchanged()
         applied = post('update', preview)
         installed(new, TARGET)
-        # There is no DDL in 1.4. Check 1.3 tables before opening Exchange.
+        # There is no DDL in 1.5. Check 1.4 tables before opening Exchange.
         verify_schema(sql, 'oc_')
         assert sql("SELECT previous FROM oc_ocn_snapshots WHERE code='ocn_exchange' AND slot='last'") == PREVIOUS
         assert 'data-action="restore"' in row(applied)
         return applied
+
+    exports = {}
+
+    def formats(updated):
+        assert panel in request(ROUTE)
+        assert api(route + '.list', {})['schedules'] == [task]
+        export = 'extension/ocn_exchange/export.'
+        for fmt in ('xml', 'yml'):
+            options = dict(entity='products', language_id=rules['language_id'], store_id=0,
+                           ids=str(state['first']), format=fmt)
+            options['columns[]'] = ['product_id', 'price', 'quantity']
+            if not updated:
+                # A restored 1.4 must reject new formats and still serve the old CSV schedule.
+                api(export + 'start', options, True)
+                api(IMPORT + 'upload', ('sample.' + fmt, exports[fmt], {}), True)
+                continue
+            job = api(export + 'start', options)['job']
+            assert api(export + 'step', dict(job=job))['done']
+            with browser.open(base + export + 'download&job=' + job + token) as response:
+                assert response.headers.get_content_type() == 'application/xml'
+                payload = response.read()
+            assert job.encode() in payload
+            for content in (payload, exports.get(fmt)):
+                if content:
+                    preview = api(IMPORT + 'upload', ('sample.' + fmt, content, {}))
+                    assert preview['total'] == 1
+                    _, report = validate(api, preview)
+                    assert not report['external'] and report['summary']['unchanged'] == 1
+            exports[fmt] = payload
+        print('XML/YML', 'round trip OK' if updated else 'rejected after restore OK', flush=True)
 
     try:
         source.write_bytes(original_php.replace(marker, marker + TRANSPORT.encode()))
@@ -175,32 +213,14 @@ def cases(peaks, browser, base, token, api, request, sql, upload, module):
         applied = upgrade(page)
         assert TARGET in request(ROUTE)
         assert supplier in api(PROFILE + 'list', {})['profiles']
-        route = 'extension/ocn_exchange/schedule'
-        panel = 'id="schedule-panel"'
-        assert panel not in request(ROUTE)
-        group = " WHERE user_group_id=(SELECT user_group_id FROM oc_user WHERE user_id=1)"
-        permissions = json.loads(bytes.fromhex(sql('SELECT HEX(permission) FROM oc_user_group' + group)))
-        assert all(route not in permissions[k] for k in ('access', 'modify'))
-        config = dict(profile_id=saved['id'], url='https://93.184.216.34/feed.csv', interval=60)
-        for permission in ('access', 'modify'):
-            sql(f"UPDATE oc_user_group SET permission=JSON_ARRAY_APPEND(permission,'$.{permission}','{route}')" + group)
-            if permission == 'access':
-                assert panel not in request(ROUTE)
-                api(route + '.save', config, True)
-        assert panel in request(ROUTE)
-        assert not api(route + '.list', {})['schedules']
-        task, = api(route + '.save', config)['schedules']
-        assert task['enabled'] and task['status'] == 'waiting' and task['next']
-        print('No automatic schedule grants, access-only denied, access+modify job created', flush=True)
+        formats(True)
         restored = post('restore', applied)
         unchanged()
         assert PREVIOUS in request(ROUTE) and 'data-action="restore"' not in row(restored)
         assert supplier in api(PROFILE + 'list', {})['profiles']
-        assert panel not in request(ROUTE)
+        formats(False)
         applied = upgrade(post('refresh'))
-        assert panel in request(ROUTE)
-        resumed, = api(route + '.list', {})['schedules']
-        assert resumed == task
+        formats(True)
         print('Schedule retained through package restore and update', flush=True)
         assert supplier in api(PROFILE + 'list', {})['profiles']
         assert TARGET in request(ROUTE)
@@ -216,6 +236,7 @@ def cases(peaks, browser, base, token, api, request, sql, upload, module):
         assert re.fullmatch('[0-9a-f]{64}', fingerprint)
         post('restore', applied)
         installed(old, PREVIOUS)
+        formats(False)
         assert sql(snapshot) == fingerprint
         assert supplier in api(PROFILE + 'list', {})['profiles']
         print('Supplier profile, mappings and pricing rules retained across restore and reapply', flush=True)

@@ -162,6 +162,9 @@ if (str_starts_with($_GET['route'] ?? '', 'extension/ocn_exchange/')) {
     });
 }
 """)
+        if SCHEDULE and XML:
+            from feeds15 import credentials
+            credentials()
         tls = ['-d', 'curl.cainfo=' + str(tmp / 'lab.pem')] if SCHEDULE else []
         server = sp.Popen(PHP + tls + ['-d', 'auto_prepend_file=' + str(monitor), '-S', addr, '-t', str(web)], cwd=web, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
         time.sleep(.5)
@@ -271,7 +274,10 @@ def exercise(base, sql, peaks):
         sql("UPDATE oc_setting SET value='ru-ru' WHERE `key`='config_language_admin'")
         assert api(ROUTE + '.save', dict(status=1, file_days=1, report_days=30, snapshot_days=14))['success']
         if SCHEDULE:
-            from schedule_test import cases as schedule
+            if XML:
+                from feeds15 import cases as schedule
+            else:
+                from schedule_test import cases as schedule
             schedule(api, sql, peaks, browser, base, token, PHP, DEMO, input)
             return
         if LAYERS:
@@ -296,7 +302,7 @@ def exercise(base, sql, peaks):
         return
     if PLATFORM:
         from matrix import matrix
-        matrix(PLATFORM, peaks, browser, base, token, api, request, sql, upload, module, bench, PHP if SCHEDULE else None)
+        matrix(PLATFORM, peaks, browser, base, token, api, request, sql, upload, module, bench, PHP if SCHEDULE else None, XML)
         return
 
     bench('core', 'common/dashboard')
