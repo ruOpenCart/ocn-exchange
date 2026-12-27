@@ -13,7 +13,7 @@ ASSET = 'extension/ocn_theme_ai_simple/catalog/view/javascript/appearance.js'
 def re_archive():
     import os
     edition = os.getenv('OCN_RE', 'RE1')
-    assert edition in ('RE1', 'RE2', 'RE2-local')
+    assert edition in ('RE1', 'RE2', 'RE2-local', 'RE3-preview')
     return OCN / f're/dist/opencart-4.1.0.4.{edition}.zip'
 
 
