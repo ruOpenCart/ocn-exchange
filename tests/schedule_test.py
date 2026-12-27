@@ -200,7 +200,20 @@ register_shutdown_function(static function () {
         first, = api(ROUTE+'save', config)['schedules']
         ident = first['id']
         assert first['enabled'] and first['status'] == 'waiting' and first['next']
+        def branch():
+            assert total >= 2
+            store = sql("INSERT INTO oc_store SET name='South',url='https://south.invalid/'; SELECT LAST_INSERT_ID()")
+            sql(f"INSERT INTO oc_product_to_store (product_id,store_id) VALUES (200001,{store});"
+                f"INSERT INTO oc_category_to_store (category_id,store_id) VALUES (25,{store}),(18,{store}),(20,{store})")
+            local = dict(settings, store_id=store, format='csv', columns=HEADERS, markup='10',
+                         rounding='down', step='5', sku_map='EXT-001=200001\nEXT-002=200002')
+            saved = api(PROFILE+'save', dict(name='Юг · второй магазин', kind='import', settings=json.dumps(local)))['id']
+            feed.files['/south.csv'] = b'\xef\xbb\xbf' + csv_file(HEADERS, [record(1), record(2)])
+            jobs = api(ROUTE+'save', config | dict(profile_id=saved, url=ORIGIN+'/south.csv', email=0))['schedules']
+            return store, next(j['id'] for j in jobs if j['url'].endswith('/south.csv'))
+
         if demo:
+            branch()
             print('Local TLS test feed', config['url'], 'failure URL', ORIGIN+'/missing.csv', flush=True)
             print('http://127.0.0.1:4140/admin/ (tester)', flush=True)
             wait('Press Enter to stop and remove the temporary shop. ')
@@ -308,3 +321,50 @@ register_shutdown_function(static function () {
             api(ROUTE+'delete', dict(id=key, ocn_risk_ack=1))
         assert not api(ROUTE+'list', {})['schedules']
         assert len(smtp.messages) == 4
+        store, task = branch()
+
+        def verify_scope(changed):
+            worker(task, expected=1 if changed < 2 else 0)
+            row = item(task)
+            assert row['issues'] == 2-changed and row['rows'] == 2
+            assert row['status'] == ('ok' if changed == 2 else 'error')
+            ref = dict(job=row['job'], revision=row['revision'])
+            checked = api(IMPORT+'results', dict(ref, review=1))
+            snapshot = checked['review']
+            assert str(snapshot['store_id']) == store and snapshot['markup'] == '10'
+            assert snapshot['rounding'] == 'down' and snapshot['step'] == '5'
+            assert snapshot['sku_map'].splitlines() == ['EXT-001=200001','EXT-002=200002']
+            assert checked['summary']['changed'] == changed and checked['summary']['error'] == 2-changed
+            for line in checked['rows']:
+                if line['status'] == 'changed':
+                    assert Decimal(line['after']['price']) == 110
+                else:
+                    assert line['status'] == 'error' and line['reason']
+            if changed == 1:
+                from operation_test import OP
+                blocked = api(OP+'preview', dict(ref, skip=0))
+                assert blocked['excluded'] == 1 and not blocked['token']
+                accepted = api(OP+'preview', dict(ref, skip=1))
+                assert accepted['total'] == accepted['excluded'] == 1 and accepted['token']
+                assert accepted['rows'][0]['product_id'] == 200001
+            assert sql("SELECT COUNT(*) FROM oc_product WHERE product_id IN (200001,200002) AND price=75 AND quantity=50") == '2'
+
+        verify_scope(1)
+        sql(f'DELETE FROM oc_category_to_store WHERE store_id={store} AND category_id=18')
+        verify_scope(0)
+        sql(f'INSERT INTO oc_category_to_store (category_id,store_id) VALUES (18,{store});'
+            f'INSERT INTO oc_product_to_store (product_id,store_id) VALUES (200002,{store})')
+        verify_scope(2)
+        # Reviewing an old job must never substitute current defaults or newer profile settings.
+        previous = item(task)
+        previous_ref = dict(job=previous['job'], revision=previous['revision'], review=1)
+        saved = next(p for p in api(PROFILE+'list', {})['profiles'] if p['name'] == 'Юг · второй магазин')
+        revised = saved['settings'] | dict(markup='35', store_id='0')
+        api(PROFILE+'save', dict(id=saved['id'], name=saved['name'], kind='import',
+                                 settings=json.dumps(revised), ocn_risk_ack=1))
+        retained = api(IMPORT+'results', previous_ref)['review']
+        assert str(retained['store_id']) == store and retained['markup'] == '10'
+        print('SCHEDULE review preserved its original store and markup after profile edit', flush=True)
+        assert len(smtp.messages) == 4
+        api(ROUTE+'delete', dict(id=task, ocn_risk_ack=1))
+        print('SCHEDULE second store: product and category restrictions, independent pricing and no writes OK', flush=True)

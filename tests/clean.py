@@ -262,7 +262,7 @@ def exercise(base, sql, peaks):
         print(label, 'median %.1f ms p95 %.1f ms SQL %.1f' % (median(samples), sorted(samples)[18], queries / 20), flush=True)
         return page
 
-    if DEMO or LAYERS:
+    if DEMO or (LAYERS and not PLATFORM):
         upload('exchange', ROOT / 'dist/ocn_exchange.ocmod.zip')
         module('exchange', 'install')
         upload('language_russian', ROOT.parent / 'language/dist/ocn_language_russian.ocmod.zip')
@@ -293,7 +293,7 @@ def exercise(base, sql, peaks):
         return
     if PLATFORM:
         from matrix import matrix
-        matrix(PLATFORM, peaks, browser, base, token, api, request, sql, upload, module, bench)
+        matrix(PLATFORM, peaks, browser, base, token, api, request, sql, upload, module, bench, PHP if SCHEDULE else None)
         return
 
     bench('core', 'common/dashboard')

@@ -543,7 +543,29 @@ class ImportJob extends \Opencart\System\Engine\Model {
 		$pages = max(1, (int)ceil($total / 50));
 		$page = max(1, min($pages, (int)($data['page'] ?? 1)));
 		$rows = $this->readRows("job='$id'" . ($status === '' ? '' : " AND status='$status'"), ($page - 1) * 50, 50);
-		return compact('summary', 'external', 'pages', 'page', 'rows', 'mode');
+		$response = compact('summary', 'external', 'pages', 'page', 'rows', 'mode');
+		if (($data['review'] ?? '') === '1') {
+			// Use this revision's compiled rules, even if the supplier profile has since changed.
+			$config = $job['config'];
+			$rules = $config['supplier_rules'] ?? [];
+			if (!$rules || !$this->user->hasPermission('access', 'extension/ocn_exchange/profile')
+				|| !$this->user->hasPermission('access', 'extension/ocn_exchange/schedule')
+				|| !$this->user->hasPermission('modify', 'extension/ocn_exchange/schedule')
+				|| ($rules['paths'] && !$this->user->hasPermission('access', 'catalog/category'))) {
+				throw new \DomainException('error_permission');
+			}
+			$review = array_intersect_key($config, array_flip(['profile','store_id','language_id','header','encoding','delimiter','format']));
+			$review += array_intersect_key($rules, array_flip(['markup','rounding','step']));
+			foreach (['sku_map'=>'codes','category_map'=>'paths'] as $key=>$map) {
+				$lines = [];
+				foreach ($rules[$map] as $externalKey=>$internalId) {
+					$lines[] = $externalKey . '=' . $internalId;
+				}
+				$review[$key] = implode("\n", $lines);
+			}
+			$response['review'] = $review;
+		}
+		return $response;
 	}
 
 	private function reportRows(string $id, array $fields): \Generator {

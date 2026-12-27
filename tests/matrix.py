@@ -35,7 +35,7 @@ def digest(web):
             for p in (web / folder).rglob('*') if p.is_file() and p.suffix in ('.php', '.twig', '.js')}
 
 
-def matrix(platform, peaks, browser, base, token, api, request, sql, upload, module, bench):
+def matrix(platform, peaks, browser, base, token, api, request, sql, upload, module, bench, schedule_php=None):
     from upgrade_test import prepare, verify, verify_schema
     from catalog_test import cases
     tmp = peaks.parent
@@ -45,7 +45,7 @@ def matrix(platform, peaks, browser, base, token, api, request, sql, upload, mod
     manifest = json.loads((ROOT / 'ocn_exchange.ocmod/install.json').read_bytes())
     candidate = manifest['version']
     version = '1.3.0'
-    assert candidate == '1.4.0-beta.1' and version in manifest['ocn_schema']['from']
+    assert candidate == '1.4.0-beta.2' and version in manifest['ocn_schema']['from']
     checksum = sha256(CANDIDATE.read_bytes()).hexdigest()
     print(platform, 'testing', candidate, checksum, flush=True)
     with zipfile.ZipFile(CANDIDATE) as archive:
@@ -122,6 +122,7 @@ def matrix(platform, peaks, browser, base, token, api, request, sql, upload, mod
     if platform == 're' and package.is_dir():
         bundled = json.loads((package / 'install.json').read_bytes())['version']
         with zipfile.ZipFile(baseline(bundled)) as z:
+            kits[bundled] = json.loads(z.read('system/library/kit/kit.json'))['version']
             assert all((package / name).read_bytes() == z.read(name) for name in z.namelist())
         ident = sql("SELECT extension_install_id FROM oc_extension_install WHERE code='ocn_exchange'")
         assert ident.isdigit()
@@ -164,11 +165,15 @@ def matrix(platform, peaks, browser, base, token, api, request, sql, upload, mod
             else:
                 sql("UPDATE oc_language SET status=1 WHERE code='en-gb'")
         import os
-        if os.getenv('OCN_SUPPLIER_MATRIX') == '1':
-            from supplier_test import cases as scenario
+        if schedule_php:
+            from schedule_test import cases as schedule
+            schedule(api, sql, peaks, browser, base, token, schedule_php, False)
         else:
-            from layers_test import cases as scenario
-        scenario(api, sql, peaks, browser, base, token, False)
+            if os.getenv('OCN_SUPPLIER_MATRIX') == '1':
+                from supplier_test import cases as scenario
+            else:
+                from layers_test import cases as scenario
+            scenario(api, sql, peaks, browser, base, token, False)
     print('Exchange DB allocated bytes', sql("SELECT SUM(DATA_LENGTH+INDEX_LENGTH) FROM information_schema.TABLES "
           "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME LIKE 'oc_ocn_exchange_%'"), flush=True)
     remove(ident)

@@ -332,8 +332,19 @@
         }
     }
 
-    async function loadPage(target) {
-        const data = await post('results', {job, revision, status: status.value, page: target});
+    async function loadPage(target, review = false) {
+        const data = await post('results', {job, revision, status: status.value, page: target, review: review ? '1' : '0'});
+        if (review) {
+            const snapshot = data.review;
+            if (!snapshot) throw new Error(ui.failure);
+            for (const [id, key] of Object.entries({store: 'store_id', language: 'language_id', encoding: 'encoding', delimiter: 'delimiter'})) {
+                get(id).value = String(snapshot[key]);
+                if (get(id).value !== String(snapshot[key])) throw new Error(ui.failure);
+            }
+            get('header').value = snapshot.header;
+            setSupplier({...snapshot, supplier: '1'});
+            profileNote(snapshot.profile + ' · ' + snapshot.format.toUpperCase());
+        }
         const report = new URL(data.report.replaceAll('&amp;', '&'), document.baseURI);
         if (report.origin !== location.origin) throw new Error(ui.failure);
         get('report').href = report.href;
@@ -460,7 +471,7 @@
         revision = event.detail.revision;
         status.value = '';
         run(ui.checking, async () => {
-            await loadPage(1);
+            await loadPage(1, true);
             results.scrollIntoView({block: 'start'});
         });
     });
