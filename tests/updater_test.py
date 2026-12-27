@@ -188,7 +188,10 @@ def cases(peaks, browser, base, token, api, request, sql, upload, module):
             for content in (payload, exports.get(fmt)):
                 if content:
                     preview = api(IMPORT + 'upload', ('sample.' + fmt, content, {}))
-                    assert preview['total'] == 1
+                    assert preview['total'] == 1 and int(preview['header']) == 1
+                    for action in ('preview', 'start'):
+                        api(IMPORT + action, dict(job=preview['job'], revision=preview['revision'],
+                                                  mode='categories', header=1, sheet=0), True)
                     _, report = validate(api, preview)
                     assert not report['external'] and report['summary']['unchanged'] == 1
             exports[fmt] = payload

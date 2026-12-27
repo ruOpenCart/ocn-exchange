@@ -151,6 +151,9 @@
         clearResults();
         job = revision = null;
         error.hidden = get('mapping').hidden = get('preview').hidden = get('sheet-group').hidden = true;
+        const header = get('header');
+        header.readOnly = ['xml', 'yml'].includes(format());
+        if (header.readOnly) header.value = '1';
         const csv = format() === 'csv';
         form.querySelectorAll('[data-csv]').forEach(group => group.hidden = !csv);
         get('decimal').disabled = !csv;
@@ -193,7 +196,6 @@
         get('sheet').value = data.sheet;
         get('sheet-group').hidden = data.sheets.length < 2;
         get('header').value = data.header;
-        get('header').readOnly = ['xml', 'yml'].includes(format());
         get('total').textContent = data.total;
         headers = data.columns;
         let values = data.mapping;
@@ -422,8 +424,15 @@
     for (const control of [mode, supplier]) control.addEventListener('change', () => {
         if (profile) form.dispatchEvent(new Event('profile-detach'));
         if (!supplierActive()) setSupplier();
+        const switchRoot = control === mode && ['xml', 'yml'].includes(format())
+            && (mode.value === 'categories') !== (keyField.value === 'category_id');
         updateMode();
-        preview();
+        if (switchRoot) {
+            get('file').value = '';
+            resetFile();
+        } else {
+            preview();
+        }
     });
 
     form.addEventListener('profile-read', event => {

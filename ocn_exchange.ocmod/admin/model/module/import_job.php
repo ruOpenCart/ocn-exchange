@@ -240,6 +240,12 @@ class ImportJob extends \Opencart\System\Engine\Model {
 			if ($action !== 'preview' && !hash_equals($job['revision'], $revision)) {
 				throw new \DomainException('error_import_job');
 			}
+			// A different XML root requires a fresh upload, even with manual mapping.
+			if (in_array($job['config']['format'] ?? '', ['xml', 'yml'], true)
+				&& in_array($action, ['preview', 'start'], true) && isset($data['mode'])
+				&& (($job['config']['mode'] === 'categories') !== ($data['mode'] === 'categories'))) {
+				throw new \DomainException('error_reader_format');
+			}
 			$response = match ($action) {
 				'preview' => $this->preview($id, $job['config'], $data),
 				'start' => $this->start($id, $job, $data),
