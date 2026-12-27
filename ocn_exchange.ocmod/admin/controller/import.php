@@ -37,7 +37,7 @@ class Import extends \Opencart\System\Engine\Controller {
 		$this->load->language(self::MODULE);
 		$this->load->language('extension/ocn_exchange/module/import');
 		$this->load->language('extension/ocn_exchange/module/import_check');
-		foreach (['product_exchange', 'category_exchange', 'catalog_exchange', 'change'] as $name) {
+		foreach (['product_exchange', 'category_exchange', 'catalog_exchange', 'supplier', 'change'] as $name) {
 			$this->load->language('extension/ocn_exchange/module/' . $name);
 		}
 		try {

@@ -170,7 +170,8 @@
               {% for key in ['uploading','reading','checking','choose','unknown','duplicate','empty','row'] %}data-{{ key }}="{{ _context['text_import_' ~ key]|e('html_attr') }}" {% endfor %}
               data-failure="{{ error_export_request|e('html_attr') }}" data-headers="{{ text_profile_headers|e('html_attr') }}"
               data-mismatch="{{ text_profile_mismatch|e('html_attr') }}" data-file="{{ text_profile_file|e('html_attr') }}"
-              data-category-access="{{ can_categories ? '1' : '0' }}" data-create="{{ text_import_create }}">
+              data-category-access="{{ can_categories ? '1' : '0' }}" data-create="{{ text_import_create }}"
+              data-supplier-price="{{ column_supplier_price }}" data-supplier-category="{{ column_supplier_category }}">
           <fieldset disabled>
             <div class="card mb-3">
               <h2 class="card-header h5">{{ text_import_file }}</h2>
@@ -197,6 +198,48 @@
                   </div>
                   {% endfor %}
                 </div>
+                <div class="form-check mb-2" id="import-supplier-group" hidden>
+                  <input type="checkbox" class="form-check-input" id="import-supplier" aria-controls="import-supplier-settings"/>
+                  <label class="form-check-label fw-semibold" for="import-supplier">{{ entry_supplier }}</label>
+                </div>
+                <fieldset id="import-supplier-settings" class="border rounded p-3 mb-3" data-mode="supplier" hidden disabled>
+                  <p class="mb-2">{{ help_supplier }}</p>
+                  <div class="row g-3">
+                    <div class="{{ can_categories ? 'col-lg-6' : 'col-12' }}">
+                      <label class="form-label" for="import-sku_map">{{ entry_supplier_sku_map }}</label>
+                      <textarea class="form-control font-monospace" rows="4" spellcheck="false" id="import-sku_map" placeholder="EXT-001=28" aria-describedby="import-supplier-map-help"></textarea>
+                    </div>
+                    {% if can_categories %}
+                    <div class="col-lg-6">
+                      <label class="form-label" for="import-category_map">{{ entry_supplier_category_map }}</label>
+                      <textarea class="form-control font-monospace" rows="4" spellcheck="false" id="import-category_map" placeholder="{{ example_supplier_category }}" aria-describedby="import-supplier-map-help"></textarea>
+                    </div>
+                    {% endif %}
+                  </div>
+                  <p class="form-text" id="import-supplier-map-help">{{ help_supplier_map }}{% if can_categories %} {{ help_supplier_category }}{% endif %}</p>
+                  <div class="row g-3">
+                    <div class="col-md-4">
+                      <label class="form-label" for="import-markup">{{ entry_supplier_markup }}</label>
+                      <input type="text" class="form-control" id="import-markup" inputmode="decimal" value="0" aria-describedby="import-supplier-price-help"/>
+                    </div>
+                    <div class="col-md-4">
+                      <label class="form-label" for="import-rounding">{{ entry_supplier_rounding }}</label>
+                      <select class="form-select" id="import-rounding">
+                        {% for value in ['nearest','up','down'] %}
+                          <option value="{{ value }}">{{ _context['text_supplier_' ~ value] }}</option>
+                        {% endfor %}
+                      </select>
+                    </div>
+                    <div class="col-md-4">
+                      <label class="form-label" for="import-step">{{ entry_supplier_step }}</label>
+                      <input type="text" class="form-control" id="import-step" inputmode="decimal" value="0.0001" aria-describedby="import-supplier-price-help"/>
+                    </div>
+                  </div>
+                  <p class="form-text mb-2" id="import-supplier-price-help">{{ help_supplier_price }}</p>
+                  <span>{{ button_template }}
+                    {% for format in ['xlsx','csv'] %}<a class="ms-2" href="{{ import_urls.template }}&amp;mode=products&amp;supplier=1&amp;format={{ format }}">{{ format|upper }}</a>{% endfor %}
+                  </span>
+                </fieldset>
                 {% for mode in ['products','categories'] %}
                   <div class="mb-2" data-mode="{{ mode }}" hidden>
                     {{ _context['text_import_' ~ mode] }}
@@ -240,7 +283,7 @@
                     <dd class="col-md-9">{{ help_product_translations }} <code>{"ru-ru":{"name":"Лампа","meta_title":"Свет"},"en-gb":{"description":"Lamp"}}</code></dd>
                   </dl>
                 </details>
-                <p class="text-warning mb-2" data-catalog hidden>{{ text_import_no_delete }}</p>
+                <p class="text-warning mb-2" data-catalog data-standard hidden>{{ text_import_no_delete }}</p>
                 <div class="mb-2">
                   <span role="status" id="import-profile-warning" class="text-warning" hidden></span>
                   <button type="button" class="btn btn-sm btn-link" id="import-detach" hidden>{{ button_profile_detach }}</button>
@@ -297,6 +340,7 @@
                     <template id="import-select">
                       <select class="form-select form-select-sm" name="mapping[]">
                         <option value="">{{ text_import_skip }}</option>
+                        <option value="supplier_sku">{{ column_supplier_sku }}</option>
                         {% for key in ['product_id','sku','model','price','quantity','export_id','name','status','manufacturer','category']|merge(product_details)|merge(['category_id','category_path','parent_id','parent_path']) %}
                           <option value="{{ key }}"{% if key == 'manufacturer' or key in product_details %} data-product-detail{% endif %}>{{ _context['column_' ~ key] }}</option>
                         {% endfor %}
@@ -309,7 +353,8 @@
                   </div>
                   <div class="col-lg-5">
                     <p data-mode="prices">{{ text_import_help }} {{ text_import_snapshot }}</p>
-                    <p data-catalog hidden>{{ text_import_catalog }}</p>
+                    <p data-catalog data-standard hidden>{{ text_import_catalog }}</p>
+                    <p data-mode="supplier" class="alert alert-warning small" hidden>{{ text_supplier_risk }}</p>
                     <p class="alert alert-warning small" data-mode="products" hidden>{{ text_product_replace }}</p>
                     <p class="alert alert-warning small" id="import-stock-note" role="status" hidden>{{ help_stock_pair }}</p>
                     <p class="alert alert-warning small" id="import-translation-note" role="status" hidden>{{ help_translation_overlap }}</p>
@@ -318,6 +363,7 @@
                     <select class="form-select mb-3" name="key" id="import-key">
                       {% for key in ['product_id','sku','model'] %}<option value="{{ key }}">{{ _context['column_' ~ key] }}</option>{% endfor %}
                       <option value="category_id" hidden disabled>{{ text_import_key_auto }}</option>
+                      <option value="supplier_sku" hidden disabled>{{ column_supplier_sku }}</option>
                     </select>
                     <p class="form-text" id="import-only-existing" hidden>{{ text_import_only_existing }}</p>
                     <div data-not-categories>
@@ -404,7 +450,7 @@
           <div class="form-text" data-profile-message role="status"></div>
         </template>
         <div class="card" id="profile-list" data-failure="{{ error_export_request|e('html_attr') }}" data-invalid-name="{{ text_profile_invalid_name }}" data-check="{{ text_profile_import }}"
-             data-export="{{ tab_export }}" data-import="{{ tab_import }}" data-copy-name="{{ text_profile_copy_name }}"
+             data-export="{{ tab_export }}" data-import="{{ tab_import }}" data-supplier="{{ text_mode_supplier }}" data-copy-name="{{ text_profile_copy_name }}"
              {% for action in ['list','save','delete'] %}data-url-{{ action }}="{{ profile_urls[action] }}" {% endfor %}
              {% for key in ['empty','saved','deleted','copied','confirm','replace','unavailable','busy'] %}data-{{ key }}="{{ _context['text_profile_' ~ key]|e('html_attr') }}" {% endfor %}
              {% for key in ['load','copy','delete'] %}data-{{ key }}="{{ _context['button_profile_' ~ key]|e('html_attr') }}" {% endfor %}

@@ -20,7 +20,7 @@ def updated(book, rows):
                 cells = []
                 for n, row in enumerate(rows, 2):
                     cells.append(f'<row r="{n}">')
-                    for col, val in zip('ABCDEFGH', row, strict=True):
+                    for col, val in zip('ABCDEFGH'[:len(row)], row, strict=True):
                         ref = f'{col}{n}'
                         if isinstance(val, int):
                             cells.append(f'<c r="{ref}"><v>{val}</v></c>')

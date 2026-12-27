@@ -88,7 +88,8 @@
             const row = rows.insertRow();
             const config = profile.settings;
             row.insertCell().textContent = profile.name;
-            row.insertCell().textContent = ui[profile.kind] + ' · ' + (ui[config.mode || config.entity] || '—');
+            const type = config.supplier === '1' ? 'supplier' : config.mode || config.entity;
+            row.insertCell().textContent = ui[profile.kind] + ' · ' + (ui[type] || '—');
             row.insertCell().textContent = config.format.toUpperCase();
             const actions = document.createElement('div');
             actions.className = 'd-flex flex-wrap gap-2';
@@ -139,10 +140,12 @@
             if (event.key === 'Enter') event.preventDefault();
         });
         editor.update.addEventListener('click', () => save(editor.id));
-        editor.detach?.addEventListener('click', () => {
+        const detach = () => {
             select(editor, null);
             notify(editor.message, '');
-        });
+        };
+        editor.form.addEventListener('profile-detach', detach);
+        editor.detach?.addEventListener('click', detach);
         host.querySelector('[data-profile-save]').addEventListener('click', () => save(0));
     }
     document.getElementById('profile-refresh').addEventListener('click', () => send('list'));

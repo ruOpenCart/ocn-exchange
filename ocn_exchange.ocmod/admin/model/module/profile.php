@@ -2,13 +2,14 @@
 namespace Opencart\Admin\Model\Extension\OcnExchange\Module;
 
 require_once __DIR__ . '/detail_fields.php';
+require_once __DIR__ . '/supplier.php';
 
 class Profile extends \Opencart\System\Engine\Model {
 	private const TABLE = DB_PREFIX . 'ocn_exchange_profile';
 	private const COMMON = ['store_id','language_id','format','delimiter','decimal','columns'];
-	private const IMPORT = ['mode','encoding','sheet','header','key','mapping'];
+	private const IMPORT = ['mode','encoding','sheet','header','key','mapping', ...Supplier::SETTINGS];
 	private const EXPORT = ['entity','category_id','subcategories','manufacturer_id','status','stock','name','model','sku','ids'];
-	private const FIELDS = ['product_id','sku','model','name','price','quantity','status','manufacturer','category',
+	private const FIELDS = ['supplier_sku','product_id','sku','model','name','price','quantity','status','manufacturer','category',
 		'subtract','stock_status_id','date_modified','export_id','category_id','category_path','parent_id','parent_path', ...DetailFields::EXTRA];
 
 	public function install(): void {
@@ -58,6 +59,22 @@ class Profile extends \Opencart\System\Engine\Model {
 		return $row['name'];
 	}
 
+	/** One read binds both the name and the rules to this user's saved headers. */
+	public function importSettings(int $id, array $columns): array {
+		if (!$id) {
+			return ['', []];
+		}
+		if (!$this->user->hasPermission('access', 'extension/ocn_exchange/profile')) {
+			throw new \DomainException('error_permission');
+		}
+		$row = $this->find($id);
+		$settings = json_decode($row['settings'], true, flags: JSON_THROW_ON_ERROR);
+		if ($row['kind'] !== 'import' || $settings['columns'] !== $columns) {
+			throw new \DomainException('catalog_profile_headers');
+		}
+		return [$row['name'], $settings];
+	}
+
 	public function save(int $id, string $name, string $kind, array $settings): int {
 		$name = trim($name);
 		if ($name === '' || mb_strlen($name) > 80 || !in_array($kind, ['import','export'], true)
@@ -79,12 +96,22 @@ class Profile extends \Opencart\System\Engine\Model {
 						throw new \DomainException('catalog_profile_invalid');
 					}
 				}
-			} elseif (!is_string($value) || strlen($value) > ($key === 'ids' ? 12000 : 2048)) {
+			} elseif (!is_string($value) || strlen($value) > match ($key) { 'ids'=>12000, 'sku_map','category_map'=>2097152, default=>2048 }) {
 				throw new \DomainException('catalog_profile_invalid');
 			}
 		}
 		if (empty($settings['columns']) || ($kind === 'import' && count($settings['columns']) !== count($settings['mapping'] ?? []))) {
 			throw new \DomainException('catalog_profile_invalid');
+		}
+		if (Supplier::active($settings)) {
+			foreach (['sku_map', 'category_map'] as $field) {
+				$settings[$field] = trim(str_replace("\r\n", "\n", $settings[$field] ?? ''));
+			}
+			Supplier::compile($settings);
+		} elseif (in_array('supplier_sku', $settings['mapping'] ?? [], true)
+			|| in_array('supplier_sku', $settings['columns'], true) && $kind === 'export'
+			|| array_intersect(array_keys($settings), array_slice(Supplier::SETTINGS, 1))) {
+			throw new \DomainException('catalog_mapping');
 		}
 		// The handler is determined by the format in this edition. No file, job or confirmation is stored.
 		$fields = "name='" . $this->db->escape($name) . "',kind='$kind',settings='" .

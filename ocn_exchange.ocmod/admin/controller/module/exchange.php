@@ -30,6 +30,7 @@ class Exchange extends \Opencart\System\Engine\Controller {
 		}
 
 		$this->load->language(self::ROUTE);
+		$this->load->language('extension/ocn_exchange/module/catalog_exchange');
 		$this->document->setTitle($this->language->get('heading_title'));
 		$token = 'user_token=' . $this->session->data['user_token'];
 		$data['back'] = $this->url->link('marketplace/extension', $token . '&type=module');

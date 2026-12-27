@@ -2,6 +2,7 @@
 namespace Opencart\Admin\Model\Extension\OcnExchange\Module;
 
 require_once __DIR__ . '/detail_fields.php';
+require_once __DIR__ . '/supplier.php';
 
 use Ocn\Exchange\ImportReader;
 use Ocn\Exchange\Csv;
@@ -13,7 +14,7 @@ class ImportJob extends \Opencart\System\Engine\Model {
 	private const KEYS = ['product_id', 'sku', 'model'];
 	private const FIELDS = [
 		'prices' => ['product_id','sku','model','price','quantity','export_id'],
-		'products' => ['product_id','sku','model','name','price','quantity','export_id','status','category', ...DetailFields::ALL],
+		'products' => ['supplier_sku','product_id','sku','model','name','price','quantity','export_id','status','category', ...DetailFields::ALL],
 		'categories' => ['category_id','category_path','name','parent_id','parent_path','status']
 	];
 	private const ALIASES = [
@@ -101,7 +102,11 @@ class ImportJob extends \Opencart\System\Engine\Model {
 
 	public function template(array $data): void {
 		$mode = $this->mode($data['mode'] ?? '');
+		if ($mode === 'products' && Supplier::active($data)) {
+			$mode = 'supplier';
+		}
 		$fields = match ($mode) {
+			'supplier' => ['supplier_sku', 'supplier_price', 'quantity', 'supplier_category'],
 			'products' => ['model','sku','name','price','quantity','category','status', ...DetailFields::ALL],
 			'categories' => ['category_path','name','parent_id','parent_path','status','category_id'],
 			default => self::FIELDS['prices']
@@ -227,8 +232,18 @@ class ImportJob extends \Opencart\System\Engine\Model {
 		return $revision;
 	}
 
-	private function guess(string $name): string {
+	private function guess(string $name, bool $supplier): string {
 		$value = mb_strtolower(trim(str_replace('_', ' ', $name)), 'UTF-8');
+		if ($supplier) {
+			switch ($value) {
+				case 'supplier sku': case 'external sku': case 'артикул поставщика': case 'внешний артикул': case 'sku поставщика':
+					return 'supplier_sku';
+				case 'закупочная цена': case 'purchase price': case 'cost':
+					return 'price';
+				case 'категория поставщика': case 'supplier category':
+					return 'category';
+			}
+		}
 		foreach (self::ALIASES as $field => $aliases) {
 			if (in_array($value, $aliases, true)) {
 				return $field;
@@ -255,8 +270,9 @@ class ImportJob extends \Opencart\System\Engine\Model {
 		$where = "job='$id' AND sheet=$sheet";
 		$columns = $this->headers($id, $sheet, $header);
 		$mode = $this->mode($data['mode'] ?? $config['mode'] ?? 'prices');
-		$mapping = array_map(function($column) use ($mode) {
-			$field = $this->guess($column);
+		$supplier = $mode === 'products' && Supplier::active($data);
+		$mapping = array_map(function($column) use ($mode, $supplier) {
+			$field = $this->guess($column, $supplier);
 			return in_array($field, self::FIELDS[$mode], true) ? $field : '';
 		}, $columns);
 		$info = $this->db->query("SELECT COUNT(*) AS total,MAX(width) AS widest FROM $p WHERE $where AND line>$header")->row;
@@ -265,7 +281,7 @@ class ImportJob extends \Opencart\System\Engine\Model {
 		foreach ($this->db->query("SELECT line,cells FROM $p WHERE $where AND line>$header ORDER BY line LIMIT 20")->rows as $row) {
 			$rows[] = ['number' => (int)$row['line'], 'cells' => json_decode($row['cells'], true, flags: JSON_THROW_ON_ERROR)];
 		}
-		unset($config['key'], $config['decimal']);
+		unset($config['key'], $config['decimal'], $config['supplier_rules']);
 		$config = array_replace($config, compact('sheet', 'header', 'mapping', 'columns', 'mode', 'total'), ['widest' => (int)$info['widest']]);
 		$revision = $this->resetJob($id, $config, 'preview');
 		return ['job' => $id, 'sheets' => $config['sheets']] + compact('revision', 'sheet', 'header', 'columns', 'mapping', 'rows', 'total');
@@ -293,7 +309,7 @@ class ImportJob extends \Opencart\System\Engine\Model {
 			throw new \DomainException('error_import_structure');
 		}
 		if (!is_array($mapping) || !array_is_list($mapping) || count($mapping) !== count($config['mapping'])
-			|| ($mode !== 'categories' && !in_array($key, self::KEYS, true)) || !in_array($decimal, ['.', ','], true)) {
+			|| ($mode !== 'categories' && $key !== 'supplier_sku' && !in_array($key, self::KEYS, true)) || !in_array($decimal, ['.', ','], true)) {
 			throw new \DomainException('catalog_mapping');
 		}
 		$used = [];
@@ -314,7 +330,40 @@ class ImportJob extends \Opencart\System\Engine\Model {
 		}
 		$this->load->model('extension/ocn_exchange/module/profile');
 		$config['columns'] ??= $this->headers($id, $config['sheet'], $config['header']);
-		$profile = $this->model_extension_ocn_exchange_module_profile->label((int)($data['profile_id'] ?? 0), 'import', $config['columns']);
+		[$profile, $saved] = $this->model_extension_ocn_exchange_module_profile->importSettings((int)($data['profile_id'] ?? 0), $config['columns']);
+		unset($config['supplier_rules']);
+		if (Supplier::active($saved) || Supplier::active($data) || isset($used['supplier_sku'])) {
+			$rules = array_intersect_key($data, array_flip(Supplier::SETTINGS));
+			foreach ($rules as $field => $value) {
+				if (!is_string($value)) {
+					throw new \DomainException('supplier_map_invalid');
+				}
+				$rules[$field] = str_replace("\r\n", "\n", html_entity_decode($value, ENT_COMPAT, 'UTF-8'));
+			}
+			$rules += compact('mode', 'key', 'mapping', 'decimal');
+			$rules += ['language_id'=>(string)($config['language_id'] ?? ''), 'store_id'=>(string)($config['store_id'] ?? '')];
+			if ($saved) {
+				foreach (['format','sheet','header'] as $field) {
+					$rules[$field] = (string)$config[$field];
+				}
+				if ($config['format'] === 'csv') {
+					$rules += array_intersect_key($config, ['encoding'=>true, 'delimiter'=>true]);
+				}
+				if (!Supplier::active($saved)) {
+					throw new \DomainException('supplier_profile_changed');
+				}
+				foreach ($rules as $field => $value) {
+					if ($value !== ($saved[$field] ?? '')) {
+						throw new \DomainException('supplier_profile_changed');
+					}
+				}
+				$rules = $saved;
+			}
+			if (!Supplier::active($rules)) {
+				throw new \DomainException('catalog_mapping');
+			}
+			$config['supplier_rules'] = Supplier::compile($rules);
+		}
 		$config = array_replace($config, compact('key', 'decimal', 'mapping', 'mode', 'profile'));
 		$revision = $this->resetJob($id, $config, 'checking');
 		return ['job' => $id, 'revision' => $revision, 'total' => $config['total'], 'processed' => 0, 'done' => false];
@@ -357,13 +406,27 @@ class ImportJob extends \Opencart\System\Engine\Model {
 		}
 		$model = ['prices'=>'import_check','categories'=>'category_exchange','products'=>'product_exchange'][$mode];
 		$this->load->model('extension/ocn_exchange/module/' . $model);
-		$results = $mode === 'prices'
-			? $this->model_extension_ocn_exchange_module_import_check->check($rows, $config['key'], $config['decimal'])
-			: $this->{'model_extension_ocn_exchange_module_' . $model}->check($rows, $config);
+		if (isset($config['supplier_rules'])) {
+			$this->load->model('extension/ocn_exchange/module/import_check');
+			[$mapped, $results] = Supplier::prepare($rows, $config['supplier_rules'], $config['decimal'],
+				$this->model_extension_ocn_exchange_module_import_check);
+			if ($mapped) {
+				$results += $this->model_extension_ocn_exchange_module_product_exchange->check($mapped,
+					['key'=>'product_id', 'decimal'=>'.'] + $config);
+			}
+			ksort($results);
+		} else {
+			$results = $mode === 'prices'
+				? $this->model_extension_ocn_exchange_module_import_check->check($rows, $config['key'], $config['decimal'])
+				: $this->{'model_extension_ocn_exchange_module_' . $model}->check($rows, $config);
+		}
 		$values = [];
 		$insert = "INSERT INTO {$p}result (job,line,product_id,key_value,key_hash,status,reason,warning,comparison,priority,model_hash,sku_hash,seo_key) VALUES ";
 		foreach ($results as $line => $result) {
 			$key = $rows[$line][$config['key']] ?? '';
+			if (isset($config['supplier_rules'])) {
+				$key = trim($key);
+			}
 			if ($mode === 'categories' && $key === '') {
 				$key = $rows[$line]['category_path'] ?? $rows[$line]['name'] ?? '';
 			}
@@ -492,7 +555,11 @@ class ImportJob extends \Opencart\System\Engine\Model {
 				throw new \DomainException('error_import_job');
 			}
 			$mode = $this->mode($job['config']['mode']);
-			$fields = match ($mode) {
+			if ($mode === 'products' && Supplier::active($data)) {
+			$mode = 'supplier';
+		}
+		$fields = match ($mode) {
+			'supplier' => ['supplier_sku', 'supplier_price', 'quantity', 'supplier_category'],
 				'categories' => ['name','category_path','status'],
 				'products' => DetailFields::REPORT,
 				default => ['price','quantity']

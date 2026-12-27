@@ -17,6 +17,7 @@ class Profile extends \Opencart\System\Engine\Controller {
 	private function handle(string $action): void {
 		$this->load->language('extension/ocn_exchange/module/exchange');
 		$this->load->language('extension/ocn_exchange/module/catalog_exchange');
+		$this->load->language('extension/ocn_exchange/module/supplier');
 		try {
 			if ($this->request->server['REQUEST_METHOD'] !== 'POST'
 				|| !$this->user->hasPermission('access', 'extension/ocn_exchange/module/exchange')

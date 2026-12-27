@@ -16,6 +16,9 @@
     const status = get('status');
     const labels = new Map(Array.from(status.options, option => [option.value, option.text]));
     const mode = get('mode');
+    const supplier = get('supplier');
+    const supplierSettings = get('supplier-settings');
+    const supplierDefaults = {markup: '0', step: '0.0001', rounding: 'nearest', sku_map: '', category_map: ''};
     const keyField = get('key');
     const options = [...get('select').content.firstElementChild.options];
     const titles = new Map(options.map(option => [option.value, option.text]));
@@ -23,9 +26,13 @@
     const allowed = {
         prices: ['product_id', 'sku', 'model', 'price', 'quantity', 'export_id'],
         products: ['product_id', 'sku', 'model', 'name', 'price', 'quantity', 'status', 'export_id', ...details],
+        supplier: ['supplier_sku', 'price', 'quantity'],
         categories: ['category_id', 'category_path', 'name', 'parent_id', 'parent_path', 'status']
     };
-    if (ui.categoryAccess === '1') allowed.products.push('category');
+    if (ui.categoryAccess === '1') {
+        allowed.products.push('category');
+        allowed.supplier.push('category');
+    }
     let profile;
     let headers;
     let job;
@@ -93,23 +100,45 @@
     }
 
     function scope() {
-        return {mode: mode.value, language_id: get('language').value, store_id: get('store').value};
+        return {...(supplierActive() ? {supplier: '1'} : {}), mode: mode.value, language_id: get('language').value, store_id: get('store').value};
     }
 
     function format() {
         return /\.csv$/i.test(get('file').files[0]?.name ?? '') ? 'csv' : 'xlsx';
     }
 
+    function supplierActive() {
+        return mode.value === 'products' && supplier.checked;
+    }
+
+    function setSupplier(config = {}) {
+        supplier.checked = config.supplier === '1';
+        for (const [key, initial] of Object.entries(supplierDefaults)) {
+            if (get(key)) get(key).value = config[key] ?? initial;
+        }
+    }
+
+    function supplierParams() {
+        if (!supplierActive()) return {};
+        const result = {supplier: '1'};
+        for (const key of Object.keys(supplierDefaults)) result[key] = get(key)?.value ?? '';
+        for (const key of ['markup', 'step']) result[key] = result[key].trim().replace(',', '.');
+        return result;
+    }
+
     function updateMode() {
         const categories = mode.value === 'categories';
-        form.querySelectorAll('[data-catalog]').forEach(node => node.hidden = mode.value === 'prices');
-        form.querySelectorAll('[data-mode]').forEach(node => node.hidden = mode.value !== node.dataset.mode);
+        const active = supplierActive();
+        get('supplier-group').hidden = mode.value !== 'products';
+        supplierSettings.disabled = !active;
+        form.querySelectorAll('[data-catalog]').forEach(node => node.hidden = mode.value === 'prices' || (active && node.hasAttribute('data-standard')));
+        form.querySelectorAll('[data-mode]').forEach(node => node.hidden = (active ? 'supplier' : mode.value) !== node.dataset.mode);
         form.querySelectorAll('[data-not-categories]').forEach(node => node.hidden = categories);
         for (const option of keyField.options) {
-            option.disabled = option.hidden = (option.value === 'category_id') !== categories;
+            option.disabled = option.hidden = (option.value === 'category_id') !== categories || (option.value === 'supplier_sku') !== active;
         }
-        keyField.disabled = categories;
-        keyField.value = categories ? 'category_id' : 'product_id';
+        keyField.disabled = categories || active;
+        keyField.value = categories ? 'category_id' : active ? 'supplier_sku' : 'product_id';
         if (apply) apply.hidden = categories && apply.dataset.categories !== '1';
     }
 
@@ -177,7 +206,7 @@
                 selectedKey = profile.key;
             } else {
                 values = headers.map(() => '');
-                form.dataset.profileId = '0';
+                if (!supplierActive()) form.dataset.profileId = '0';
                 profileNote(sameFile ? ui.headers : ui.mismatch);
             }
         }
@@ -188,6 +217,8 @@
         const head = sample.tHead.insertRow();
         cell(head, ui.row, 'th');
         fields.replaceChildren();
+        const active = supplierActive();
+        const choices = allowed[active ? 'supplier' : mode.value];
         data.columns.forEach((title, index) => {
             const label = (index + 1) + '. ' + title;
             cell(head, label, 'th');
@@ -196,9 +227,11 @@
             const select = get('select').content.firstElementChild.cloneNode(true);
             select.setAttribute('aria-label', label);
             for (const option of [...select.options]) {
-                if (option.value && !allowed[mode.value].includes(option.value)) option.remove();
+                if (option.value && !choices.includes(option.value)) option.remove();
+                if (active && option.value === 'price') option.text = ui.supplierPrice;
+                if (active && option.value === 'category') option.text = ui.supplierCategory;
             }
-            select.value = allowed[mode.value].includes(values[index]) ? values[index] : '';
+            select.value = choices.includes(values[index]) ? values[index] : '';
             select.dataset.unknown = String(!select.value);
             cell(row, '').append(select, document.createElement('div'));
         });
@@ -212,7 +245,9 @@
                 td.style.minWidth = '7rem';
             }
         }
-        if (mode.value !== 'categories') {
+        if (active) {
+            keyField.value = 'supplier_sku';
+        } else if (mode.value !== 'categories') {
             keyField.value = selectedKey || ['product_id', 'sku', 'model'].find(key => values.includes(key)) || 'product_id';
         }
         get('mapping').hidden = get('preview').hidden = false;
@@ -302,7 +337,7 @@
         const report = new URL(data.report.replaceAll('&amp;', '&'), document.baseURI);
         if (report.origin !== location.origin) throw new Error(ui.failure);
         get('report').href = report.href;
-        if (mode.value === 'products') get('report').setAttribute('aria-describedby', 'import-missing-details');
+        if (mode.value === 'products' && !supplierActive()) get('report').setAttribute('aria-describedby', 'import-missing-details');
         else get('report').removeAttribute('aria-describedby');
         for (const counter of results.querySelectorAll('[data-summary]')) {
             counter.textContent = data.summary[counter.dataset.summary] ?? 0;
@@ -351,7 +386,7 @@
     get('check').addEventListener('click', () => run(ui.checking, async () => {
         clearResults();
         let state = await post('start', {
-            ...scope(), job, revision, key: keyField.value, decimal: get('decimal').value, mapping: mapping(),
+            ...scope(), ...supplierParams(), job, revision, key: keyField.value, decimal: get('decimal').value, mapping: mapping(),
             profile_id: form.dataset.profileId || '0'
         });
         job = state.job;
@@ -370,7 +405,11 @@
     for (const id of ['file', 'encoding', 'delimiter']) get(id).addEventListener('change', resetFile);
     for (const id of ['header', 'sheet']) get(id).addEventListener('change', preview);
     for (const id of ['fields', 'key', 'decimal', 'store', 'language']) get(id).addEventListener('change', validateMapping);
-    mode.addEventListener('change', () => {
+    supplierSettings.addEventListener('input', clearResults);
+    supplierSettings.addEventListener('change', clearResults);
+    for (const control of [mode, supplier]) control.addEventListener('change', () => {
+        if (profile) form.dispatchEvent(new Event('profile-detach'));
+        if (!supplierActive()) setSupplier();
         updateMode();
         preview();
     });
@@ -378,7 +417,7 @@
     form.addEventListener('profile-read', event => {
         if (get('mapping').hidden || get('check').disabled) return;
         event.detail.config = {
-            ...scope(), format: format(), columns: headers, mapping: mapping(), key: keyField.value,
+            ...scope(), ...supplierParams(), format: format(), columns: headers, mapping: mapping(), key: keyField.value,
             encoding: get('encoding').value, delimiter: get('delimiter').value, decimal: get('decimal').value,
             sheet: get('sheet').value || '0', header: get('header').value
         };
@@ -390,8 +429,12 @@
         for (const [id, value] of Object.entries(params)) {
             if (![...get(id).options].some(option => option.value === value)) return;
         }
-        if (!config.mapping.every(field => !field || allowed[config.mode].includes(field))) return;
+        const active = config.supplier === '1';
+        if (active && (config.mode !== 'products' || (config.category_map && ui.categoryAccess !== '1'))) return;
+        const choices = allowed[active ? 'supplier' : config.mode];
+        if (!config.mapping.every(field => !field || choices.includes(field))) return;
         for (const [id, value] of Object.entries(params)) get(id).value = value;
+        setSupplier(active ? config : {});
         get('header').value = config.header;
         get('file').value = '';
         updateMode();

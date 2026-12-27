@@ -34,6 +34,9 @@ UPDATER = '--updater' in sys.argv
 for option in ('--scope', '--updater'):
     if option in sys.argv:
         sys.argv.remove(option)
+SUPPLIER = '--supplier' in sys.argv
+if SUPPLIER:
+    sys.argv.remove('--supplier')
 ORDER12 = '--order12' in sys.argv
 if ORDER12:
     sys.argv.remove('--order12')
@@ -57,7 +60,7 @@ if len(sys.argv) > 2:
     for ext in ('mbstring', 'mysqli', 'gd', 'openssl', 'curl', 'fileinfo', 'zip'):
         if (php_dir / 'ext' / ('php_' + ext + '.dll')).exists():
             PHP.extend(['-d', 'extension=' + ext])
-LAYERS = LAYERS or ORDER12
+LAYERS = LAYERS or ORDER12 or SUPPLIER
 if LAYERS or UPDATER:
     PHP += ['-d', 'upload_max_filesize=8M', '-d', 'post_max_size=10M']
 ROUTE = 'extension/ocn_exchange/module/exchange'
@@ -261,7 +264,9 @@ def exercise(base, sql, peaks):
         sql("UPDATE oc_setting SET value='ru-ru' WHERE `key`='config_language_admin'")
         assert api(ROUTE + '.save', dict(status=1, file_days=1, report_days=30, snapshot_days=14))['success']
         if LAYERS:
-            if ORDER12:
+            if SUPPLIER:
+                from supplier_test import cases
+            elif ORDER12:
                 from order12 import cases
             else:
                 from layers_test import cases
