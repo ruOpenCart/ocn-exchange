@@ -12,8 +12,8 @@ from matrix import ROOT, CODE, ROUTE, CANDIDATE, baseline, digest
 from upgrade_test import PROFILE, prepare, verify, verify_schema
 
 CENTER = 'extension/ocn_updater/other/updater'
-PREVIOUS = '1.6.0'
-TARGET = '1.7.0'
+PREVIOUS = '1.7.0'
+TARGET = '1.8.0'
 UPDATER = Path(os.environ.get('OCN_UPDATER_ZIP', ROOT.parent / 'updater/dist/1.4.0/ocn_updater.ocmod.zip'))
 
 
@@ -113,6 +113,14 @@ def cases(peaks, browser, base, token, api, request, sql, upload, module):
     config = dict(profile_id=saved['id'], url='https://93.184.216.34/feed.csv', interval=60)
     task, = api(route + '.save', config)['schedules']
     assert task['enabled'] and task['status'] == 'waiting' and task['next']
+    flow = 'extension/ocn_exchange/import.flow'
+    old_graph = dict(nodes=[dict(id='n1',type='source',config=dict(format='csv')),
+                            dict(id='n2',type='output',config=dict(mode='file',format='csv',fields=['price']))],
+                     edges=[{'from':'n1','to':'n2'}])
+    def graph_call(action, **values):
+        return api(flow, dict(payload=json.dumps(dict(action=action, **values))))
+    prior = graph_call('save',name='Exchange 1.7 retained',graph=old_graph)['flow']
+    assert not sql("SHOW TABLES LIKE 'oc_ocn_exchange_api_%'")
     upload('updater', UPDATER)
     assert api('extension/other.install&extension=ocn_updater&code=updater')['success']
     source = web / 'extension/ocn_updater/system/library/github.php'
@@ -166,7 +174,7 @@ def cases(peaks, browser, base, token, api, request, sql, upload, module):
         unchanged()
         applied = post('update', preview)
         installed(new, TARGET)
-        # There is no DDL in 1.7. Check 1.6 tables before opening Exchange.
+        # 1.8 creates API tables on first admin open. Verify all 1.7 tables first.
         verify_schema(sql, 'oc_')
         assert sql("SELECT previous FROM oc_ocn_snapshots WHERE code='ocn_exchange' AND slot='last'") == PREVIOUS
         assert 'data-action="restore"' in row(applied)
@@ -179,7 +187,10 @@ def cases(peaks, browser, base, token, api, request, sql, upload, module):
         assert api(route + '.list', {})['schedules'] == [task]
         export = 'extension/ocn_exchange/export.'
         assert 'id="exchange-writer"' in request(ROUTE)
-        assert ('id="flow-root"' in request(ROUTE)) == updated
+        page = request(ROUTE)
+        assert 'id="flow-root"' in page and ('name="api_form"' in page) == updated
+        assert graph_call('load',id=prior['id'])['flow']['graph']==old_graph
+        assert len(sql("SHOW TABLES LIKE 'oc_ocn_exchange_api_%'").splitlines())==3
         if updated:
             from flow_accept import smoke
             smoke(api, request, sql, state['first'], rollback_check=False)

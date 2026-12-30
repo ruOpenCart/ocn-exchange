@@ -15,6 +15,7 @@ CANDIDATE = ROOT / 'dist/ocn_exchange.ocmod.zip'
 
 def baseline(version):
     digests = {
+        '1.7.0': '32c50a07926ca8642223c93efdcb22fde891740ffd70fb51468c63b60fada71b',
         '1.6.0': '8ac843df7ec218f77d6b91ded80991538334221db3c450e054c355a6661adbd2',
         '1.5.0': '58903b5e39e4a779d859c8e625f80ebfcca8b7bf7fe0b467130f1d1bfee8e489',
         '1.4.0': '9668ed94e050b113cce5433c33933459fcf45439eaa436a5058551ecb14196c7',
@@ -47,8 +48,8 @@ def matrix(platform, peaks, browser, base, token, api, request, sql, upload, mod
     assert tmp.name.startswith('ocnx-') and (tmp / 'db').resolve() == Path(sql('SELECT @@datadir')).resolve()
     manifest = json.loads((ROOT / 'ocn_exchange.ocmod/install.json').read_bytes())
     candidate = manifest['version']
-    version = '1.6.0'
-    assert candidate.split('-', 1)[0] == '1.7.0' and version in manifest['ocn_schema']['from']
+    version = '1.7.0'
+    assert candidate.split('-', 1)[0] == '1.8.0' and version in manifest['ocn_schema']['from']
     checksum = sha256(CANDIDATE.read_bytes()).hexdigest()
     print(platform, 'testing', candidate, checksum, flush=True)
     with zipfile.ZipFile(CANDIDATE) as archive:

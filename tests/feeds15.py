@@ -47,7 +47,7 @@ def sftp(tmp, files):
             return super().open(path, flags, attrs)
 
     loop = asyncio.new_event_loop()
-    server = loop.run_until_complete(asyncssh.listen('127.0.0.1', 0, server_factory=Auth, server_host_keys=[key],
+    server = loop.run_until_complete(asyncssh.listen('127.0.0.1', int(os.environ['OCN_WORKER_PORT']), server_factory=Auth, server_host_keys=[key],
         sftp_factory=lambda channel: Prices(channel, chroot=os.fsencode(root)), sftp_version=3))
     thread = threading.Thread(target=loop.run_forever, daemon=True)
     thread.start()

@@ -131,6 +131,8 @@ def test(tmp):
     def sql(statement):
         return run(client + ['-e', statement], cwd=tmp)
 
+    if os.getenv('OCN_CHANNEL_TEST'):
+        os.environ['OCN_TELEGRAM_TOKEN_0']='90001:'+secrets.token_hex(20)
     server = None
     try:
         for _ in range(60):
@@ -313,6 +315,9 @@ def exercise(base, sql, peaks):
             cases(api, sql, peaks, browser, base, token, DEMO)
             if not DEMO:
                 return
+        if os.getenv('OCN_CHANNEL_TEST'):
+            from channels18 import cases as channels
+            channels(api,sql,peaks.parent,PHP,upload)
         if os.getenv('OCN_PREVIEW_PRODUCTS') == '10000':
             from upgrade_test import seed
             assert DEMO and os.environ['OCN_SLOT'] == 'preview' and sql('SELECT DATABASE()') == 'exchange_lab'
@@ -335,10 +340,14 @@ def exercise(base, sql, peaks):
         assert api(ROUTE + '.save', dict(status=1, file_days=1, report_days=30, snapshot_days=14))['success']
         from flow_accept import smoke
         smoke(api, request, sql)
+        if os.getenv('OCN_TLS_TEST'):
+            from https18 import cases as tls_cases
+            tls_cases(api, sql, peaks.parent, PHP)
         if XML:
             from multistore_test import cases as multistore
             multistore(api, sql, browser, base, token, xml=True)
         module('exchange', 'uninstall')
+        assert not sql("SHOW TABLES LIKE 'oc_ocn_exchange_%'")
         return
     if UPDATER:
         from updater_test import cases as updater
@@ -453,4 +462,20 @@ if __name__ == '__main__':
     if not __debug__:
         raise RuntimeError('Assertions required')
     with tempfile.TemporaryDirectory(prefix='ocnx-') as location:
-        test(Path(location))
+        try:
+            test(Path(location))
+        finally:
+            # Windows occasionally holds an InnoDB file briefly after process exit.
+            import shutil
+            folder = Path(location).resolve()
+            assert folder.parent == Path(tempfile.gettempdir()).resolve() and folder.name.startswith('ocnx-')
+            for retry in range(8):
+                try:
+                    shutil.rmtree(folder)
+                    break
+                except FileNotFoundError:
+                    break
+                except PermissionError:
+                    if retry==7:
+                        raise
+                    time.sleep(.25 * (retry + 1))

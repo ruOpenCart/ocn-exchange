@@ -4,6 +4,7 @@ from html import escape
 import io
 import json
 import re
+from urllib.parse import urlencode
 from xml.etree import ElementTree as ET
 
 from import_test import IMPORT
@@ -120,6 +121,17 @@ def cases(api, sql, browser, base, token, xml=False):
         assert api(EXPORT + 'count', products | filters)['total'] == total, filters
     check('products', ['model', 'name'], [[private, 'MS Outside']], store=0, expected='error')
     check('products', ['model', 'category'], [[home, child]], store=0, expected='error')
+    for store_id, language_id, expected in [(shop,second,{str(both):'MS Commun',str(north):'MS Nord'}),
+                                               (0,first,{str(both):'MS Shared',str(main):'MS Home'})]:
+        graph = dict(nodes=[dict(id='src',type='source',config=dict(format='catalog',store_id=store_id,language_id=language_id)),
+                            dict(id='filter',type='filter',config=dict(field='model',op='contains',value='MS-RC-')),
+                            dict(id='end',type='output',config=dict(mode='file',format='json',fields=['product_id','name']))],
+                     edges=[{'from':'src','to':'filter'},{'from':'filter','to':'end'}])
+        body = urlencode(dict(payload=json.dumps(dict(action='run',graph=graph)))).encode()
+        with browser.open(base+'extension/ocn_exchange/import.flow'+token,body,timeout=60) as response:
+            data=json.load(response)
+        assert {str(r['product_id']):r['name'] for r in data}==expected, data
+    print('Flow catalog JSON: store isolation and language OK',flush=True)
     # Use a separate flow output for the private store and for the shared SKU.
     def flow_check(product, title, store, lang, expected):
         cols = ['product_id', 'name', 'price', 'quantity']

@@ -25,14 +25,14 @@ HOST = '93.184.216.34'
 ORIGIN = 'https://' + HOST
 
 
-def certificate(tmp, php):
+def certificate(tmp, php, host=HOST):
     # Trust a one-day certificate only inside the disposable PHP processes.
     (tmp / 'lab.cnf').write_text(f"""[ req ]
 distinguished_name = dn
 [ dn ]
 [ lab ]
 basicConstraints = critical,CA:TRUE
-subjectAltName = IP:{HOST}
+subjectAltName = IP:{host}
 """)
     issue = """
     $opts = ['config'=>'lab.cnf', 'private_key_bits'=>2048, 'digest_alg'=>'sha256'];
@@ -49,6 +49,16 @@ subjectAltName = IP:{HOST}
 
 
 class Feed(BaseHTTPRequestHandler):
+    def do_POST(self):
+        if self.path != '/local-sink' or not hasattr(self.server,'notifications'):
+            return self.send_error(404)
+        from urllib.parse import parse_qs
+        data=parse_qs(self.rfile.read(int(self.headers['Content-Length'])).decode())
+        self.server.notifications.append(data)
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b'{"ok":true,"result":{"message_id":7,"chat":{"id":99901}}}')
+
     def log_message(self, *args):
         pass
 

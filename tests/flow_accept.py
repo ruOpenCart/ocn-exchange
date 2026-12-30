@@ -26,6 +26,17 @@ def smoke(api, request, sql, product=None, rollback_check=True):
         fields = dict(payload=json.dumps(dict(action=action, **values)))
         return api(ROUTE, ('flow.csv', file, fields) if action in ('preview','run') else fields)
 
+    assert sql("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() "
+               "AND TABLE_NAME IN ('oc_ocn_exchange_api_sync','oc_ocn_exchange_api_seen','oc_ocn_exchange_api_write') "
+               "AND ENGINE='InnoDB'") == '3'
+    assert not sql("SELECT value FROM oc_setting WHERE `key`='module_ocn_exchange_api_status' AND value='1'")
+    modern = json.loads(json.dumps(graph))
+    modern['nodes'][0]['config'] = dict(format='json')
+    modern['nodes'][1].update(type='currency', config=dict(field='price',value='1.25',to='',**{'from':''}))
+    payload = dict(payload=json.dumps(dict(action='preview',graph=modern)))
+    rows = json.dumps([dict(product_id=product,price='20',quantity=5)]).encode()
+    trace = api(ROUTE, ('price.json',rows,payload))['trace']
+    assert trace['n3']['rows'][0]['price']=='25' and trace['n3']['origins']==['n1:1']
     name = 'OCN Flow matrix'
     previous = [f for f in call('list')['flows'] if f['name']==name]
     if previous:
