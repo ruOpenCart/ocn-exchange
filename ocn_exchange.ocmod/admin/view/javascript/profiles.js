@@ -56,6 +56,8 @@
         editor.form.dispatchEvent(new CustomEvent('profile-selected', {detail: profile?.settings}));
     }
 
+    document.addEventListener('ocn-flow-export', event => load(event.detail));
+
     function load(profile) {
         const editor = editors.get(profile.kind);
         if (!editor) return notify(message, ui.unavailable, true);

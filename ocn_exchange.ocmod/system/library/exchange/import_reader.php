@@ -132,7 +132,8 @@ final class ImportReader {
 				if ($quoted) {
 					continue;
 				}
-				if (++$number > 100000) {
+				// One header record plus up to 100,000 data rows.
+				if (++$number > 100001) {
 					throw new DomainException(self::LIMIT);
 				}
 				if ($this->encoding !== 'UTF-8') {

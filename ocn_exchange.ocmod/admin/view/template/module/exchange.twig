@@ -14,6 +14,10 @@
     {% if upgrade_error %}
     <div class="alert alert-danger" role="alert">{{ upgrade_error }}</div>
     {% else %}
+    {% if flow_panel %}
+    {{ flow_panel }}
+    {% endif %}
+    <div id="exchange-simple">
     <div class="nav nav-tabs mb-3" role="tablist" aria-label="{{ heading_title }}">
       {% set show_schedule = settings.status and can_schedule %}
       {% set tabs = ['export', 'import', 'profiles'] %}
@@ -803,6 +807,7 @@
       <section class="tab-pane" id="exchange-version" role="tabpanel" aria-labelledby="tab-version">
         <div class="card card-body">{{ version_panel }}</div>
       </section>
+    </div>
     </div>
     {% endif %}
   </div>

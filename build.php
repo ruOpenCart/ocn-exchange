@@ -38,6 +38,12 @@ $files[] = 'admin/model/module/change.php';
 $files[] = 'admin/view/javascript/operations.js';
 $files[] = 'admin/view/javascript/profiles.js';
 $files[] = 'admin/controller/profile.php';
+foreach (['admin/controller/flow_actions.php', 'admin/view/javascript/drawflow.min.js', 'admin/view/javascript/flow.js',
+	'admin/view/stylesheet/drawflow.min.css', 'admin/view/stylesheet/flow.css', 'admin/view/template/module/flow.twig',
+	'admin/model/module/flow_runner.php', 'admin/model/module/flow_store.php', 'admin/model/module/flow_schedule.php',
+	'system/library/exchange/flow.php', 'system/library/licenses/drawflow.txt'] as $component) {
+	$files[] = $component;
+}
 $files[] = 'admin/controller/schedule.php';
 $files[] = 'admin/model/module/schedule.php';
 $files[] = 'admin/model/module/schedule_apply.php';
@@ -46,6 +52,7 @@ $files[] = 'admin/view/javascript/schedule.js';
 $files[] = 'system/schedule.php';
 $files[] = 'system/library/source.php';
 foreach (['ru-ru', 'en-gb'] as $locale) {
+	$files[] = 'admin/language/' . $locale . '/module/flow.php';
 	$files[] = 'admin/language/' . $locale . '/module/schedule.php';
 	$files[] = 'admin/language/' . $locale . '/module/schedule_status.php';
 }

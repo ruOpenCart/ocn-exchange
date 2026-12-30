@@ -1,7 +1,10 @@
 <?php
 namespace Opencart\Admin\Controller\Extension\OcnExchange;
 
+require_once __DIR__ . '/flow_actions.php';
+
 class Import extends \Opencart\System\Engine\Controller {
+	use FlowActions;
 	private const ROUTE = 'extension/ocn_exchange/import';
 	private const MODULE = 'extension/ocn_exchange/module/exchange';
 

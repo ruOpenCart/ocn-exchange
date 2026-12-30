@@ -1,0 +1,9 @@
+{% set assets = '../extension/ocn_exchange/admin/view/' %}
+{% for name in ['drawflow.min','flow'] %}
+<link href="{{ assets }}stylesheet/{{ name }}.css?v={{ exchange_revision|url_encode }}" rel="stylesheet">
+<script src="{{ assets }}javascript/{{ name }}.js?v={{ exchange_revision|url_encode }}" defer></script>
+{% endfor %}
+<div id="flow-root" data-url="{{ flow_url }}" data-labels="{{ flow_i18n|e('html_attr') }}"
+     data-schedule="{{ can_schedule ? 1 : 0 }}" data-language="{{ export_options.language_id }}"
+     data-stores="{{ export_options.stores|json_encode|e('html_attr') }}"
+     data-languages="{{ export_options.languages|json_encode|e('html_attr') }}"></div>

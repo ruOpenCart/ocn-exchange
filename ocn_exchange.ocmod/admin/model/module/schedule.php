@@ -246,12 +246,26 @@ final class Schedule extends \Opencart\System\Engine\Model {
 		}
 	}
 
+	private function asOwner(int $owner): void {
+		$group = $this->db->query('SELECT g.permission FROM ' . DB_PREFIX . 'user u JOIN ' . DB_PREFIX .
+			"user_group g USING(user_group_id) WHERE u.user_id=$owner AND u.status=1")->row;
+		$this->registry->set('user', new class($owner, json_decode($group['permission'] ?? '{}', true) ?: []) {
+			public function __construct(private int $id, private array $permissions) {}
+			public function getId(): int { return $this->id; }
+			public function hasPermission(string $type, string $route): bool {
+				return in_array($route, $this->permissions[$type] ?? [], true);
+			}
+		});
+	}
+
 	public function worker(string $only): int {
 		if (PHP_SAPI !== 'cli') throw new \DomainException('error_permission');
 		$lock = self::lock();
 		try {
 			$failed = false;
-			$ids = $only ? [$only] : array_map(fn($path)=>basename($path, '.json'), glob(self::DIR . '*.json'));
+			if ($only && !preg_match('/^[a-f0-9]{32}$/D', $only)) throw new \DomainException('task_invalid');
+			$ids = $only ? (is_file(self::DIR . $only . '.json') ? [$only] : [])
+				: array_map(fn($path)=>basename($path, '.json'), glob(self::DIR . '*.json'));
 			foreach ($ids as $id) {
 				$row = $this->read($id);
 				if ($row['reason'] === 'task_interrupted') {
@@ -262,19 +276,15 @@ final class Schedule extends \Opencart\System\Engine\Model {
 					$failed = true;
 				}
 				if (!$row['enabled'] || (!$only && $row['next'] > time())) continue;
-				$owner = (int)$row['owner'];
-				$group = $this->db->query('SELECT g.permission FROM ' . DB_PREFIX . 'user u JOIN ' . DB_PREFIX .
-					"user_group g USING(user_group_id) WHERE u.user_id=$owner AND u.status=1")->row;
-				$this->registry->set('user', new class($owner, json_decode($group['permission'] ?? '{}', true) ?: []) {
-					public function __construct(private int $id, private array $permissions) {}
-					public function getId(): int { return $this->id; }
-					public function hasPermission(string $type, string $route): bool {
-						return in_array($route, $this->permissions[$type] ?? [], true);
-					}
-				});
+				$this->asOwner((int)$row['owner']);
 				if (!$this->execute($row)) $failed = true;
 				$done = $this->read($id);
 				echo "$id " . $done['reason'] . ' ' . ($done['rows'] ?? 0) . PHP_EOL;
+			}
+			if (!$only || !$ids) {
+				require_once __DIR__ . '/flow_store.php';
+				$flows = new FlowStore($this->registry);
+				if ($flows->worker($only, $this->asOwner(...))) $failed = true;
 			}
 			return $failed ? 1 : 0;
 		} finally {

@@ -472,8 +472,13 @@
         if (controls.disabled) return;
         document.getElementById('tab-import').click();
         if (profile) form.dispatchEvent(new Event('profile-detach'));
-        mode.value = 'products';
-        setSupplier({supplier: '1'});
+        const flow = event.detail.flow;
+        mode.value = flow ? flow.mode : 'products';
+        setSupplier({supplier: flow ? '0' : '1'});
+        if (flow) {
+            get('store').value = String(flow.store_id);
+            get('language').value = String(flow.language_id);
+        }
         get('file').value = '';
         updateMode();
         resetFile();
@@ -481,7 +486,7 @@
         revision = event.detail.revision;
         status.value = '';
         run(ui.checking, async () => {
-            await loadPage(1, true);
+            await loadPage(1, !flow);
             results.scrollIntoView({block: 'start'});
         });
     });

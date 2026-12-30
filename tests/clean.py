@@ -45,6 +45,9 @@ if SCHEDULE:
 ORDER12 = '--order12' in sys.argv
 if ORDER12:
     sys.argv.remove('--order12')
+FLOW = '--flow' in sys.argv
+if FLOW:
+    sys.argv.remove('--flow')
 LAYERS = '--layers' in sys.argv
 if LAYERS:
     sys.argv.remove('--layers')
@@ -65,7 +68,7 @@ if len(sys.argv) > 2:
     for ext in ('mbstring', 'mysqli', 'gd', 'openssl', 'curl', 'fileinfo', 'zip'):
         if (php_dir / 'ext' / ('php_' + ext + '.dll')).exists():
             PHP.extend(['-d', 'extension=' + ext])
-LAYERS = LAYERS or ORDER12 or SUPPLIER or SCHEDULE or XML
+LAYERS = FLOW or LAYERS or ORDER12 or SUPPLIER or SCHEDULE or XML
 if LAYERS or UPDATER:
     PHP += ['-d', 'upload_max_filesize=8M', '-d', 'post_max_size=10M']
 ROUTE = 'extension/ocn_exchange/module/exchange'
@@ -201,23 +204,24 @@ def exercise(base, sql, peaks):
     browser = http.build_opener(http.ProxyHandler({}), http.HTTPCookieProcessor(CookieJar()))
     token = ''
 
-    def request(route, data=None):
+    def request(route, data=None, binary=False):
         url = base + route + token
         headers = {}
         if isinstance(data, (Path, tuple)):
             boundary = secrets.token_hex()
             headers['Content-Type'] = 'multipart/form-data; boundary=' + boundary
             name, content, options = (data.name, data.read_bytes(), {}) if isinstance(data, Path) else data
+            field = 'file_n1' if FLOW and 'payload' in options else 'file'
             params = ''.join(f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'
                              for k, v in options.items())
-            data = (params + f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{name}"\r\n'
+            data = (params + f'--{boundary}\r\nContent-Disposition: form-data; name="{field}"; filename="{name}"\r\n'
                     'Content-Type: application/octet-stream\r\n\r\n').encode() + content + f'\r\n--{boundary}--\r\n'.encode()
         elif data is not None:
             data = urlencode(data, doseq=True).encode()
         # Installing a full language pack is a separate, long-running setup request.
-        timeout = 120 if route.startswith(('extension/language.install&', 'extension/ocn_exchange/schedule.run')) else 20
+        timeout = 120 if FLOW or route.startswith(('extension/language.install&', 'extension/ocn_exchange/schedule.run')) else 20
         with browser.open(http.Request(url, data, headers), timeout=timeout) as reply:
-            return reply.read().decode('utf-8')
+            return reply.read() if binary else reply.read().decode('utf-8')
 
     def api(route, data=None, error=False):
         raw = request(route, data)
@@ -269,6 +273,10 @@ def exercise(base, sql, peaks):
         assert api('extension/language.install&extension=ocn_language_russian&code=russian')['success']
         sql("UPDATE oc_setting SET value='ru-ru' WHERE `key`='config_language_admin'")
         assert api(ROUTE + '.save', dict(status=1, file_days=1, report_days=30, snapshot_days=14))['success']
+        if FLOW:
+            from flow_test import cases
+            cases(api, request, sql, peaks, base, SECRET, PHP)
+            return
         if SCHEDULE:
             if XML:
                 from feeds15 import cases as schedule

@@ -155,12 +155,12 @@ class ImportJob extends \Opencart\System\Engine\Model {
 		return $this->stage($file, $data, $settings);
 	}
 
-	/** Called only with a newly created, private file from the scheduler. */
-	public function scheduled(string $path, int $profile, array $data, array $settings): array {
+	/** Internal dry run on a private file. A flow may already have mapped the supplier's original headers. */
+	public function scheduled(string $path, int $profile, array $data, array $settings, array $sourceProfile = []): array {
 		$preview = $this->stage(['tmp_name'=>$path, 'name'=>'supplier.' . $data['format']], $data, $settings);
 		$params = array_intersect_key($data, array_flip(['mode','store_id','language_id','mapping','key','decimal','supplier']));
 		$params['profile_id'] = $profile;
-		$state = $this->process('start', $preview['job'], $preview['revision'], $params);
+		$state = $this->process('start', $preview['job'], $preview['revision'], $params, $sourceProfile);
 		$ref = ['job'=>$state['job'], 'revision'=>$state['revision']];
 		while (!$state['done']) {
 			$state = $this->process('step', $ref['job'], $ref['revision'], []);
@@ -245,7 +245,7 @@ class ImportJob extends \Opencart\System\Engine\Model {
 		return $job;
 	}
 
-	public function process(string $action, string $id, string $revision, array $data): array {
+	public function process(string $action, string $id, string $revision, array $data, array $sourceProfile = []): array {
 		$this->db->query('START TRANSACTION');
 		try {
 			$job = $this->owned($id, $action === 'results');
@@ -263,7 +263,7 @@ class ImportJob extends \Opencart\System\Engine\Model {
 			}
 			$response = match ($action) {
 				'preview' => $this->preview($id, $job['config'], $data),
-				'start' => $this->start($id, $job, $data),
+				'start' => $this->start($id, $job, $data, $sourceProfile),
 				'step' => $this->step($id, $job),
 				'results' => $this->results($id, $job, $data)
 			};
@@ -345,7 +345,7 @@ class ImportJob extends \Opencart\System\Engine\Model {
 		return ['job' => $id, 'sheets' => $config['sheets']] + compact('revision', 'sheet', 'header', 'columns', 'mapping', 'rows', 'total');
 	}
 
-	private function start(string $id, array $job, array $data): array {
+	private function start(string $id, array $job, array $data, array $sourceProfile): array {
 		$config = $job['config'];
 		$mapping = $data['mapping'] ?? [];
 		$mode = $this->mode($data['mode'] ?? $config['mode']);
@@ -389,9 +389,20 @@ class ImportJob extends \Opencart\System\Engine\Model {
 		}
 		$this->load->model('extension/ocn_exchange/module/profile');
 		$config['columns'] ??= $this->headers($id, $config['sheet'], $config['header']);
-		[$profile, $saved] = $this->model_extension_ocn_exchange_module_profile->importSettings((int)($data['profile_id'] ?? 0), $config['columns']);
+		[$profile, $saved] = $this->model_extension_ocn_exchange_module_profile->importSettings(
+			(int)($data['profile_id'] ?? 0), $sourceProfile['columns'] ?? $config['columns']
+		);
 		unset($config['supplier_rules']);
-		if (Supplier::active($saved) || Supplier::active($data) || isset($used['supplier_sku'])) {
+		if ($sourceProfile) {
+			// Only the internal runner supplies this snapshot, never the request payload.
+			if ($sourceProfile !== $saved || !Supplier::active($saved) || $mode !== 'products' || $key !== 'supplier_sku'
+				|| $mapping !== array_values(array_diff($saved['mapping'], [''])) || $mapping !== $config['columns']
+				|| (string)$config['store_id'] !== $saved['store_id'] || (string)$config['language_id'] !== $saved['language_id']
+				|| $decimal !== ($saved['decimal'] ?? '.')) {
+				throw new \DomainException('supplier_profile_changed');
+			}
+			$config['supplier_rules'] = Supplier::compile($saved);
+		} elseif (Supplier::active($saved) || Supplier::active($data) || isset($used['supplier_sku'])) {
 			$rules = array_intersect_key($data, array_flip(Supplier::SETTINGS));
 			foreach ($rules as $field => $value) {
 				if (!is_string($value)) {

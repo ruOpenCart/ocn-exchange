@@ -39,7 +39,9 @@ class Exchange extends \Opencart\System\Engine\Model {
 
 	public function uninstall(): void {
 		require_once __DIR__ . '/schedule.php';
+		require_once __DIR__ . '/flow_store.php';
 		Schedule::purge();
+		FlowStore::purge();
 		$this->load->model('extension/ocn_exchange/kit/setup');
 		$this->model_extension_ocn_exchange_kit_setup->uninstall();
 		$this->load->model('extension/ocn_exchange/module/export_job');

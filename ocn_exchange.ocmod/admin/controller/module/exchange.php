@@ -111,6 +111,12 @@ class Exchange extends \Opencart\System\Engine\Controller {
 		$this->load->model('extension/ocn_exchange/kit/version');
 		$data['version_panel'] = $this->model_extension_ocn_exchange_kit_version->panel(self::ROUTE);
 		$data['exchange_revision'] = Package::current()->version();
+		if ($data['can_import'] && $data['can_profiles'] && $data['settings']['status'] && $this->user->hasPermission('modify', $import)) {
+			$this->load->language('extension/ocn_exchange/module/flow');
+			$data['flow_url'] = $this->url->link($import . '.flow', $token);
+			$data['flow_i18n'] = $this->language->get('flow_labels');
+			$data['flow_panel'] = $this->load->view('extension/ocn_exchange/module/flow', $data);
+		}
 
 		$data['ocn_notice'] = (require DIR_EXTENSION . 'ocn_exchange/system/library/kit/notice.php')((string)$this->config->get('config_language_admin'));
 		$data['header'] = $this->load->controller('common/header');
