@@ -12,9 +12,9 @@ from matrix import ROOT, CODE, ROUTE, CANDIDATE, baseline, digest
 from upgrade_test import PROFILE, prepare, verify, verify_schema
 
 CENTER = 'extension/ocn_updater/other/updater'
-PREVIOUS = '1.5.0'
-TARGET = '1.6.0'
-UPDATER = Path(os.environ.get('OCN_UPDATER_ZIP', ROOT.parent / 'updater/dist/ocn_updater.ocmod.zip'))
+PREVIOUS = '1.6.0'
+TARGET = '1.7.0'
+UPDATER = Path(os.environ.get('OCN_UPDATER_ZIP', ROOT.parent / 'updater/dist/1.4.0/ocn_updater.ocmod.zip'))
 
 
 def fixture(tmp):
@@ -64,6 +64,11 @@ def serve(tmp, version, path, checksum):
 # URL, release and digest checks, controller, forms, migration and recovery code.
 TRANSPORT = r"""
         $dir = dirname(__DIR__, 5);
+        if ($url === 'https://opencart.name/updates/v2.json' && !$file) {
+            $entry = json_decode(file_get_contents($dir . '/catalog-entry.json'), true);
+            $entry += ['tag'=>'v' . $entry['version'], 'from'=>['@PREVIOUS@']];
+            return json_encode(['format'=>2, 'generated_at'=>gmdate('Y-m-d\TH:i:s\Z'), 'packages'=>['ocn_exchange'=>[$entry]]]);
+        }
         if ($url === 'https://opencart.name/updates/v1.json' && !$file) {
             $packages = array_fill_keys($this->sources(), ['error'=>'missing']);
             $packages['ocn_exchange'] = json_decode(file_get_contents($dir . '/catalog-entry.json'), true);
@@ -77,7 +82,7 @@ TRANSPORT = r"""
             if (fwrite($file, $data) === strlen($data)) return '';
         }
         throw new \RuntimeException('network');
-""".replace('@TARGET@', TARGET)
+""".replace('@TARGET@', TARGET).replace('@PREVIOUS@', PREVIOUS)
 
 
 def cases(peaks, browser, base, token, api, request, sql, upload, module):
@@ -114,6 +119,8 @@ def cases(peaks, browser, base, token, api, request, sql, upload, module):
     assert source.resolve().is_relative_to(web.resolve()) and not source.is_symlink()
     original_php = source.read_bytes()
     marker = b'private function request(string $url, $file = null): string {'
+    if marker not in original_php:
+        marker = b"private function request(string $url, $file = null, array $cached = [], string &$etag = ''): string {"
     assert original_php.count(marker) == 1
     print('OCN Updater', json.loads((source.parents[2] / 'install.json').read_bytes())['version'], flush=True)
 
@@ -154,11 +161,12 @@ def cases(peaks, browser, base, token, api, request, sql, upload, module):
         preview = post('preview', page)
         assert 'data-action="update"' in row(preview)
         unchanged()
-        assert 'data-action="update"' in row(post('update', preview, confirmed=False))
+        preview = post('update', preview, confirmed=False)
+        assert 'data-action="update"' in row(preview)
         unchanged()
         applied = post('update', preview)
         installed(new, TARGET)
-        # There is no DDL in 1.6. Check 1.5 tables before opening Exchange.
+        # There is no DDL in 1.7. Check 1.6 tables before opening Exchange.
         verify_schema(sql, 'oc_')
         assert sql("SELECT previous FROM oc_ocn_snapshots WHERE code='ocn_exchange' AND slot='last'") == PREVIOUS
         assert 'data-action="restore"' in row(applied)
@@ -170,11 +178,15 @@ def cases(peaks, browser, base, token, api, request, sql, upload, module):
         assert panel in request(ROUTE)
         assert api(route + '.list', {})['schedules'] == [task]
         export = 'extension/ocn_exchange/export.'
-        assert ('id="exchange-writer"' in request(ROUTE)) == updated
+        assert 'id="exchange-writer"' in request(ROUTE)
+        assert ('id="flow-root"' in request(ROUTE)) == updated
+        if updated:
+            from flow_accept import smoke
+            smoke(api, request, sql, state['first'], rollback_check=False)
         with browser.open(base + IMPORT + 'template&mode=products&format=xlsx&book=1' + token) as response:
             from io import BytesIO
             with zipfile.ZipFile(BytesIO(response.read())) as workbook:
-                assert ('xl/worksheets/sheet2.xml' in workbook.namelist()) == updated
+                assert 'xl/worksheets/sheet2.xml' in workbook.namelist()
         for fmt in ('xml', 'yml'):
             options = dict(entity='products', language_id=rules['language_id'], store_id=0,
                            ids=str(state['first']), format=fmt)
@@ -213,7 +225,8 @@ def cases(peaks, browser, base, token, api, request, sql, upload, module):
         assert 'archive could not be verified' in rejected and 'data-action="update"' not in row(rejected)
         new.write_bytes(pristine)
         unchanged()
-        applied = upgrade(page)
+        # The failed archive check invalidates the old revision in Updater 1.4.
+        applied = upgrade(post('refresh'))
         assert TARGET in request(ROUTE)
         assert supplier in api(PROFILE + 'list', {})['profiles']
         formats(True)

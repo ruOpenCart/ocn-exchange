@@ -120,6 +120,34 @@ def cases(api, sql, browser, base, token, xml=False):
         assert api(EXPORT + 'count', products | filters)['total'] == total, filters
     check('products', ['model', 'name'], [[private, 'MS Outside']], store=0, expected='error')
     check('products', ['model', 'category'], [[home, child]], store=0, expected='error')
+    # Use a separate flow output for the private store and for the shared SKU.
+    def flow_check(product, title, store, lang, expected):
+        cols = ['product_id', 'name', 'price', 'quantity']
+        config = dict(mode='products', key='product_id', fields=cols, store_id=store, language_id=lang)
+        graph = dict(nodes=[dict(id='n1', type='source', config=dict(format='csv')),
+                            dict(id='n2', type='formula', config=dict(field='price', op='percent', value='25')),
+                            dict(id='n3', type='output', config=config)],
+                     edges=[{'from':'n1','to':'n2'}, {'from':'n2','to':'n3'}])
+        body = (';'.join(cols)+f'\n{product};{title};20;9\n').encode()
+        result = api('extension/ocn_exchange/import.flow',
+                     ('stores.csv', body, dict(payload=json.dumps(dict(action='run', graph=graph)))))
+        ref = dict(job=result['job'], revision=result['revision'])
+        summary = api(IMPORT+'results', ref)['summary']
+        assert summary[expected]==1, summary
+        return ref
+
+    flow_check(north, 'MS Outside', 0, first, 'error')
+    assert names('product', north)[second] == 'MS Nord'
+    before = names('product', both)
+    flow_ref = flow_check(both, 'MS Vérifié', shop, second, 'changed')
+    assert names('product', both)==before
+    flow_state = apply(preview(flow_ref, {0, shop}))
+    assert names('product', both)==before | {second:'MS Vérifié'}
+    assert sql(f'SELECT price,quantity FROM oc_product WHERE product_id={both}')=='25.0000\t9'
+    apply(rollback(api, flow_state['operation']))
+    assert names('product', both)==before
+    assert sql(f'SELECT price,quantity FROM oc_product WHERE product_id={both}')=='12.3456\t6'
+    print('Flow two stores, private rejection, language isolation, shared price + stock, rollback OK', flush=True)
     # Product-category links are global. The private category must only appear in its own store.
     link = check('products', ['model', 'category'], [[shared, child]])
     linked = apply(preview(link, {0, shop}))

@@ -68,6 +68,9 @@ if len(sys.argv) > 2:
     for ext in ('mbstring', 'mysqli', 'gd', 'openssl', 'curl', 'fileinfo', 'zip'):
         if (php_dir / 'ext' / ('php_' + ext + '.dll')).exists():
             PHP.extend(['-d', 'extension=' + ext])
+SMOKE = os.getenv('OCN_FLOW_SMOKE') == '1'
+if SMOKE and (PLATFORM or UPDATER or DEMO or FLOW or SCHEDULE or SUPPLIER or ORDER12 or LAYERS or SCOPE or CALC or CATALOG or DETAILS or ACCEPTANCE):
+    raise ValueError('OCN_FLOW_SMOKE is a separate check, optionally with --xml')
 LAYERS = FLOW or LAYERS or ORDER12 or SUPPLIER or SCHEDULE or XML
 if LAYERS or UPDATER:
     PHP += ['-d', 'upload_max_filesize=8M', '-d', 'post_max_size=10M']
@@ -185,7 +188,7 @@ if (str_starts_with($_GET['route'] ?? '', 'extension/ocn_exchange/')) {
                 elif line.strip():
                     raise RuntimeError('Check OpenCart log: ' + re.sub(r'\?.*', '', line[:300]))
         allowed = ['step', 'import upload', 'operation step'] if ACCEPTANCE else (
-            [] if DEMO or LAYERS or SCOPE or UPDATER or DETAILS or CATALOG or PLATFORM in ('core', 'ai', 're') or CALC else ['operation step'])
+            [] if SMOKE or DEMO or LAYERS or SCOPE or UPDATER or DETAILS or CATALOG or PLATFORM in ('core', 'ai', 're') or CALC else ['operation step'])
         assert sorted(expected) == sorted(allowed), ('Unexpected SQL failures', expected)
     finally:
         if server:
@@ -211,7 +214,7 @@ def exercise(base, sql, peaks):
             boundary = secrets.token_hex()
             headers['Content-Type'] = 'multipart/form-data; boundary=' + boundary
             name, content, options = (data.name, data.read_bytes(), {}) if isinstance(data, Path) else data
-            field = 'file_n1' if FLOW and 'payload' in options else 'file'
+            field = 'file_n1' if route == 'extension/ocn_exchange/import.flow' and 'payload' in options else 'file'
             params = ''.join(f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'
                              for k, v in options.items())
             data = (params + f'--{boundary}\r\nContent-Disposition: form-data; name="{field}"; filename="{name}"\r\n'
@@ -266,7 +269,7 @@ def exercise(base, sql, peaks):
         print(label, 'median %.1f ms p95 %.1f ms SQL %.1f' % (median(samples), sorted(samples)[18], queries / 20), flush=True)
         return page
 
-    if DEMO or (LAYERS and not PLATFORM):
+    if DEMO or (LAYERS and not PLATFORM and not SMOKE):
         upload('exchange', ROOT / 'dist/ocn_exchange.ocmod.zip')
         module('exchange', 'install')
         upload('language_russian', ROOT.parent / 'language/dist/ocn_language_russian.ocmod.zip')
@@ -312,6 +315,17 @@ def exercise(base, sql, peaks):
         input('Press Enter to stop and remove the temporary shop. ')
         return
 
+    if SMOKE:
+        upload('exchange', ROOT / 'dist/ocn_exchange.ocmod.zip')
+        module('exchange', 'install')
+        assert api(ROUTE + '.save', dict(status=1, file_days=1, report_days=30, snapshot_days=14))['success']
+        from flow_accept import smoke
+        smoke(api, request, sql)
+        if XML:
+            from multistore_test import cases as multistore
+            multistore(api, sql, browser, base, token, xml=True)
+        module('exchange', 'uninstall')
+        return
     if UPDATER:
         from updater_test import cases as updater
         updater(peaks, browser, base, token, api, request, sql, upload, module)
