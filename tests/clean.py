@@ -71,7 +71,7 @@ if LAYERS or UPDATER:
 ROUTE = 'extension/ocn_exchange/module/exchange'
 SECRET = secrets.token_hex(9)
 if DEMO:
-    SECRET = getpass('Temporary password for tester (8-20 letters and digits): ')
+    SECRET = os.getenv('OCN_TEST_LOGIN') or getpass('Temporary password for tester (8-20 letters and digits): ')
     if not re.fullmatch('[A-Za-z0-9]{8,20}', SECRET):
         raise ValueError('Use 8-20 ASCII letters or digits')
 DBKEY = secrets.token_hex(14)
@@ -288,6 +288,18 @@ def exercise(base, sql, peaks):
             cases(api, sql, peaks, browser, base, token, DEMO)
             if not DEMO:
                 return
+        if os.getenv('OCN_PREVIEW_PRODUCTS') == '10000':
+            from upgrade_test import seed
+            assert DEMO and os.environ['OCN_SLOT'] == 'preview' and sql('SELECT DATABASE()') == 'exchange_lab'
+            seed(sql, 'oc_', 100001, 'TEST-', 10000)
+            print('Ready: 10000 products TEST-', flush=True)
+            stop = Path(tempfile.gettempdir()) / (os.environ['OCN_PROJECT'] + '.stop')
+            for _ in range(1800):
+                if stop.exists():
+                    stop.unlink()
+                    break
+                time.sleep(1)
+            return
         print(base.split('index.php')[0], flush=True)
         input('Press Enter to stop and remove the temporary shop. ')
         return

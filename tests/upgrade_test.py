@@ -21,10 +21,11 @@ def prefix(sql):
     return table[:-len(suffix)]
 
 
-def seed(sql, p, first, marker):
+def seed(sql, p, first, marker, count=COUNT):
     # The stock demo catalog may have been removed. Generate independent products
     # without cloning a real product or assuming a particular default language.
-    numbers = ' UNION ALL '.join(f'SELECT {i} AS n' for i in range(COUNT))
+    numbers = ('SELECT seq-1 AS n FROM seq_1_to_10000' if count == 10000 else
+               ' UNION ALL '.join(f'SELECT {i} AS n' for i in range(count)))
     expressions = {
         'product_id': f'{first}+n', 'model': f"CONCAT('{marker}',n)",
         'price': '10.1234', 'quantity': '7', 'master_id': '0', 'status': '0', 'subtract': '1'
@@ -43,7 +44,7 @@ def seed(sql, p, first, marker):
         expressions.setdefault(key, default)
     names = ','.join(f'`{key}`' for key in expressions)
     sql(f"INSERT INTO {p}product ({names}) SELECT {','.join(expressions.values())} FROM ({numbers}) fixture")
-    scope = f'product_id BETWEEN {first} AND {first + COUNT - 1}'
+    scope = f'product_id BETWEEN {first} AND {first + count - 1}'
     sql(f"INSERT INTO {p}product_to_store (product_id,store_id) SELECT product_id,0 FROM {p}product WHERE {scope}")
     sql(f"INSERT INTO {p}product_description (product_id,language_id,name,description,tag,meta_title,meta_description,meta_keyword) "
         f"SELECT product_id,language_id,model,'','',model,'','' FROM {p}product CROSS JOIN {p}language WHERE {scope}")

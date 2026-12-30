@@ -5,12 +5,14 @@ import tempfile
 
 from import_test import IMPORT, validate
 from operation_test import OP, complete, confirm, rollback
-from upgrade_test import COUNT, EXPORT, seed
+from upgrade_test import EXPORT, seed
+
+COUNT = 10000
 
 
 def cases(api, sql, browser, base, token, program):
     first = int(sql('SELECT MAX(product_id)+1 FROM oc_product'))
-    seed(sql, 'oc_', first, 'CALC-RC-')
+    seed(sql, 'oc_', first, 'CALC-RC-', COUNT)
     sku = '000000123456789012345678'
     sql(f"UPDATE oc_product_code SET value='{sku}' WHERE product_id={first} AND code='SKU'")
     lang = sql("SELECT language_id FROM oc_language WHERE code='en-gb'")
@@ -18,7 +20,9 @@ def cases(api, sql, browser, base, token, program):
     columns = ['product_id', 'sku', 'price', 'quantity', 'name']
     job = api(EXPORT + 'start', opts | {'columns[]': columns})['job']
     state = api(EXPORT + 'step', dict(job=job))
-    assert state['done'] and state['total'] == COUNT
+    while not state['done']:
+        state = api(EXPORT + 'step', dict(job=job))
+    assert state['total'] == COUNT
     with tempfile.TemporaryDirectory(prefix='ocnx-calc-') as tmp:
         folder = Path(tmp)
         with browser.open(base + EXPORT + 'download&job=' + job + token) as reply:
@@ -39,4 +43,4 @@ def cases(api, sql, browser, base, token, program):
     assert sql(query) == '19.9876\t0'
     assert complete(api, confirm(api, rollback(api, applied['operation'])))['applied'] == 1
     assert sql(query) == '10.1234\t7'
-    print('LibreOffice Calc: XLSX export, 24-digit SKU, 4 decimals, zero, 101 unchanged, apply and rollback OK', flush=True)
+    print('LibreOffice Calc: XLSX export, 24-digit SKU, 4 decimals, zero, 9999 unchanged, apply and rollback OK', flush=True)

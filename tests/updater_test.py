@@ -158,7 +158,7 @@ def cases(peaks, browser, base, token, api, request, sql, upload, module):
         unchanged()
         applied = post('update', preview)
         installed(new, TARGET)
-        # There is no DDL in 1.5. Check 1.4 tables before opening Exchange.
+        # There is no DDL in 1.6. Check 1.5 tables before opening Exchange.
         verify_schema(sql, 'oc_')
         assert sql("SELECT previous FROM oc_ocn_snapshots WHERE code='ocn_exchange' AND slot='last'") == PREVIOUS
         assert 'data-action="restore"' in row(applied)
@@ -170,22 +170,22 @@ def cases(peaks, browser, base, token, api, request, sql, upload, module):
         assert panel in request(ROUTE)
         assert api(route + '.list', {})['schedules'] == [task]
         export = 'extension/ocn_exchange/export.'
+        assert ('id="exchange-writer"' in request(ROUTE)) == updated
+        with browser.open(base + IMPORT + 'template&mode=products&format=xlsx&book=1' + token) as response:
+            from io import BytesIO
+            with zipfile.ZipFile(BytesIO(response.read())) as workbook:
+                assert ('xl/worksheets/sheet2.xml' in workbook.namelist()) == updated
         for fmt in ('xml', 'yml'):
             options = dict(entity='products', language_id=rules['language_id'], store_id=0,
                            ids=str(state['first']), format=fmt)
             options['columns[]'] = ['product_id', 'price', 'quantity']
-            if not updated:
-                # A restored 1.4 must reject new formats and still serve the old CSV schedule.
-                api(export + 'start', options, True)
-                api(IMPORT + 'upload', ('sample.' + fmt, exports[fmt], {}), True)
-                continue
             job = api(export + 'start', options)['job']
             assert api(export + 'step', dict(job=job))['done']
             with browser.open(base + export + 'download&job=' + job + token) as response:
                 assert response.headers.get_content_type() == 'application/xml'
                 payload = response.read()
             assert job.encode() in payload
-            for content in (payload, exports.get(fmt)):
+            for content in (payload, exports.get(fmt) if updated else None):
                 if content:
                     preview = api(IMPORT + 'upload', ('sample.' + fmt, content, {}))
                     assert preview['total'] == 1 and int(preview['header']) == 1
@@ -195,7 +195,7 @@ def cases(peaks, browser, base, token, api, request, sql, upload, module):
                     _, report = validate(api, preview)
                     assert not report['external'] and report['summary']['unchanged'] == 1
             exports[fmt] = payload
-        print('XML/YML', 'round trip OK' if updated else 'rejected after restore OK', flush=True)
+        print('XML/YML', 'round trip OK' if updated else 'round trip after restore OK', flush=True)
 
     try:
         source.write_bytes(original_php.replace(marker, marker + TRANSPORT.encode()))
