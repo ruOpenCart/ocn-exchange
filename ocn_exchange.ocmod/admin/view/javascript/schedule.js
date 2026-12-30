@@ -13,6 +13,14 @@
     const enabled = value => value === true || value === 1 || value === '1';
     let busy = false;
 
+    function limitsChanged() {
+        get('limits').hidden = get('limits').disabled = !get('auto').checked;
+    }
+
+    function authorize(name) {
+        return ui.autoConfirm && window.ocnRiskText && window.confirm(name + '\n' + ui.autoConfirm + '\n\n' + window.ocnRiskText);
+    }
+
     function sourceChanged() {
         const sftp = /^sftp:/i.test(url.value);
         get('key').hidden = !sftp;
@@ -60,6 +68,15 @@
             const card = get('row').content.cloneNode(true);
             const field = key => card.querySelector('[data-' + key + ']');
             const active = enabled(task.enabled);
+            const automatic = enabled(task.auto_apply);
+            if (automatic) {
+                field('auto').hidden = false;
+                for (const key of ['rows', 'price', 'stock']) field('auto-' + key).textContent = task['auto_' + key];
+                if (Number.isInteger(task.applied)) {
+                    field('count').hidden = false;
+                    field('applied').textContent = task.applied;
+                }
+            }
             const name = task.name || ui.missing;
             field('name').textContent = name;
             field('source').textContent = task.url;
@@ -71,16 +88,24 @@
             field('next').textContent = active && task.next || '—';
             field('message').textContent = task.message || '';
             if (task.status === 'error') field('message').classList.add('text-danger');
-            if (task.job && task.revision) {
+            if (task.job && task.revision && !task.operation) {
                 field('review').hidden = false;
                 field('review').addEventListener('click', () => {
                     document.dispatchEvent(new CustomEvent('ocn-exchange-review', {detail: {job: task.job, revision: task.revision}}));
                 });
             }
             field('run').hidden = !active;
-            field('run').addEventListener('click', () => send('run', {id: task.id}));
+            field('run').addEventListener('click', () => {
+                if (automatic) {
+                    if (authorize(name)) send('run', {id: task.id, auto_ack: '1', ocn_risk_ack: '1'});
+                } else send('run', {id: task.id});
+            });
             field('toggle').textContent = active ? ui.disable : ui.enable;
-            field('toggle').addEventListener('click', () => send('toggle', {id: task.id}));
+            field('toggle').addEventListener('click', () => {
+                if (automatic && !active) {
+                    if (authorize(name)) send('toggle', {id: task.id, auto_ack: '1', ocn_risk_ack: '1'});
+                } else send('toggle', {id: task.id});
+            });
             field('delete').addEventListener('click', () => {
                 if (ui.confirm && window.ocnRiskText && window.confirm(name + '\n' + ui.confirm + '\n\n' + window.ocnRiskText)) {
                     send('delete', {id: task.id, ocn_risk_ack: '1'});
@@ -111,6 +136,7 @@
             if (!response.ok || !Array.isArray(data.profiles) || !Array.isArray(data.schedules)) throw new Error();
             if (action === 'save') {
                 form.reset();
+                limitsChanged();
                 sourceChanged();
             }
             render(data);
@@ -132,13 +158,22 @@
             url.setCustomValidity(ui.invalid);
             return url.reportValidity();
         }
+        const options = {};
+        if (get('auto').checked) {
+            if (!authorize(profiles.selectedOptions[0].text)) return;
+            Object.assign(options, {auto_apply: '1', auto_ack: '1', ocn_risk_ack: '1'});
+            for (const key of ['rows', 'price', 'stock']) options['auto_' + key] = get('auto-' + key).value;
+        }
         send('save', {
+            ...options,
             profile_id: profiles.value, url: url.value, secret: get('secret').value,
             pin: get('pin').disabled ? '' : get('pin').value, interval: get('interval').value,
             email: get('email').checked ? '1' : '0'
         });
     });
     url.addEventListener('input', sourceChanged);
+    get('auto').addEventListener('change', limitsChanged);
+    limitsChanged();
     profiles.addEventListener('change', sourceChanged);
     get('import').addEventListener('click', () => document.getElementById('tab-import').click());
     get('refresh').addEventListener('click', () => send('list'));

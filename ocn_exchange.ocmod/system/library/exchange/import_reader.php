@@ -11,7 +11,9 @@ use ZipArchive;
 final class ImportReader {
 	private const INPUT = 8388608;
 	private const EXPANDED = 16777216;
-	private const CELLS = 30000;
+	private const CELLS = 1000128;
+	private const ARCHIVE = 100663296;
+	private const STRINGS = 250000;
 	private const COLUMNS = 128;
 	private const MAX_ROW = 65536;
 	private const MAX_VALUE = 32767;
@@ -69,7 +71,18 @@ final class ImportReader {
 			throw new DomainException(self::FORMAT);
 		}
 		if ($this->format === 'xlsx') {
-			yield from $this->tables[$sheet];
+			[$file, $count] = $this->tables[$sheet];
+			if (!rewind($file)) {
+				throw new DomainException(self::FORMAT);
+			}
+			while ($count--) {
+				$line = fgets($file);
+				if (!$line || !str_ends_with($line, "\n")) {
+					throw new DomainException(self::FORMAT);
+				}
+				[$number, $row] = json_decode($line, true, flags: JSON_THROW_ON_ERROR);
+				yield $number => $row;
+			}
 		} elseif ($this->format !== 'csv') {
 			yield from (new XmlReaderTable($this->path, $this->format, $this->categories))->rows();
 		} else {
@@ -180,7 +193,7 @@ final class ImportReader {
 					throw new DomainException(self::UNSAFE);
 				}
 				$size += $stat['size'];
-				if ($size > self::EXPANDED || $stat['size'] > self::INPUT) {
+				if ($size > self::ARCHIVE) {
 					throw new DomainException(self::LIMIT);
 				}
 				if (str_ends_with($name, '/') && !$stat['size']) {
@@ -200,11 +213,7 @@ final class ImportReader {
 			ksort($entries);
 			$shared = $links = $sheets = $tables = [];
 			foreach ($entries as $name => $stat) {
-				$xml = @$zip->getFromName($stat['name'], $stat['size'] + 1);
-				if (!$xml || strlen($xml) !== $stat['size'] || crc32($xml) !== $stat['crc']) {
-					throw new DomainException(self::FORMAT);
-				}
-				$elements = $this->elements($xml);
+				$elements = $this->elements($zip, $stat);
 				if (preg_match('~^xl/worksheets/[^/]+\.xml$~D', $name)) {
 					if (count($tables) >= 16) {
 						throw new DomainException(self::LIMIT);
@@ -215,7 +224,7 @@ final class ImportReader {
 				foreach ($elements as $node) {
 					if ($name === 'xl/sharedstrings.xml') {
 						if ($node->localName === 'si') {
-							if (count($shared) >= self::CELLS) {
+							if (count($shared) >= self::STRINGS) {
 								throw new DomainException(self::LIMIT);
 							}
 							$shared[] = '';
@@ -264,15 +273,39 @@ final class ImportReader {
 	}
 
 	/** @return \Generator<int,XMLReader> */
-	private function elements(string $xml): \Generator {
-		if (str_contains($xml, "\0") || stripos($xml, '<!DOCTYPE') !== false || stripos($xml, '<!ENTITY') !== false) {
-			throw new DomainException(self::UNSAFE);
+	private function elements(\ZipArchive $zip, array $stat): \Generator {
+		// Bound actual decompression and verify the complete part before parsing.
+		$file = tmpfile();
+		$source = $zip->getStream($stat['name']);
+		if (!$file || !$source) {
+			throw new DomainException(self::FORMAT);
 		}
+		$crc = hash_init('crc32b');
+		$remaining = $stat['size'];
+		$tail = '';
+		while ($remaining > 0) {
+			$chunk = fread($source, min(65536, $remaining));
+			if ($chunk === false || $chunk === '' || fwrite($file, $chunk) !== strlen($chunk)) {
+				throw new DomainException(self::FORMAT);
+			}
+			$remaining -= strlen($chunk);
+			hash_update($crc, $chunk);
+			$xml = $tail . $chunk;
+			$tail = substr($xml, -10);
+
+			if (str_contains($xml, "\0") || stripos($xml, '<!DOCTYPE') !== false || stripos($xml, '<!ENTITY') !== false) {
+				throw new DomainException(self::UNSAFE);
+			}
+		}
+		if (fread($source, 1) !== '' || !fflush($file) || hash_final($crc) !== sprintf('%08x', $stat['crc'])) {
+			throw new DomainException(self::FORMAT);
+		}
+		fclose($source);
 		$reader = new XMLReader();
 		$previous = libxml_use_internal_errors(true);
 		try {
 			libxml_clear_errors();
-			if (!$reader->XML($xml, 'UTF-8', LIBXML_NONET | LIBXML_COMPACT)) {
+			if (!$reader->open(stream_get_meta_data($file)['uri'], 'UTF-8', LIBXML_NONET | LIBXML_COMPACT)) {
 				throw new DomainException(self::FORMAT);
 			}
 			while ($reader->read()) {
@@ -316,7 +349,12 @@ final class ImportReader {
 
 	/** Ignore the unreliable dimension hint. Validate and bound actual cell references. */
 	private function worksheet(\Generator $elements, array $shared): array {
-		$table = $row = [];
+		$table = tmpfile();
+		if (!$table) {
+			throw new DomainException(self::FORMAT);
+		}
+		$count = 0;
+		$row = [];
 		$number = 0;
 		$column = -1;
 		$type = '';
@@ -330,14 +368,14 @@ final class ImportReader {
 				if ($tag === 'row') {
 					if ($number) {
 						$this->checkRow($row);
-						$table[$number] = $row;
+						$this->record($table, $number, $row, $count);
 					}
 					$next = $node->getAttribute('r') ?? (string)($number + 1);
 					if (!ctype_digit($next) || (int)$next <= $number) {
 						throw new DomainException(self::FORMAT);
 					}
 					$number = (int)$next;
-					if ($number > self::CELLS || ++$this->rowCount > self::CELLS) {
+					if ($number > self::CELLS || ++$this->rowCount > 100016) {
 						throw new DomainException(self::LIMIT);
 					}
 					$row = [''];
@@ -382,9 +420,20 @@ final class ImportReader {
 				$row[$column] = $this->cell($type, $value, $shared);
 			}
 			$this->checkRow($row);
-			$table[$number] = $row;
+			$this->record($table, $number, $row, $count);
 		}
-		return $table;
+		if (!fflush($table)) {
+			throw new DomainException(self::FORMAT);
+		}
+		return [$table, $count];
+	}
+
+	private function record($table, int $number, array $row, int &$count): void {
+		$line = json_encode([$number, $row], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE) . "\n";
+		if (fwrite($table, $line) !== strlen($line)) {
+			throw new DomainException(self::FORMAT);
+		}
+		$count++;
 	}
 
 	private function cell(string $type, string $value, array $shared): string {

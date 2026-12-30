@@ -73,6 +73,8 @@ try {
 	}
 	checkTable($path, $yml('<offer id=""><product_id/><price/></offer>'),
 		[1 => ['supplier_sku','product_id','price'], ['', '', '']], 'yml');
+	checkTable($path, $yml('<offer id="7"><downloads>[1,2]</downloads></offer>'),
+		[1 => ['supplier_sku','downloads'], ['7', '[1,2]']], 'yml');
 	checkTable($path, $yml('<offer id="2"><product_id>2</product_id><quantity>5</quantity><export_id>abc</export_id></offer>'),
 		[1 => ['supplier_sku','product_id','quantity','export_id'], ['2', '2', '5', 'abc']], 'yml');
 	foreach (['', '<products/>', '<products><item/></products>', '<products><product/></products>', $xml('<sku>x</sku>') . '<',

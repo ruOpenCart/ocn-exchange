@@ -1,6 +1,6 @@
 <?php
 $_['tab_schedule'] = 'Schedule';
-$_['schedule_intro'] = 'Exchange downloads the price list and checks all rows on schedule. To update the catalog, review the results, check prices and stock against orders and confirm the changes manually.';
+$_['schedule_intro'] = 'By default Exchange only downloads and checks the price list. Check prices and stock against orders before confirming changes manually.';
 $_['schedule_cron'] = 'Run this command every minute using cron on the server. Specify the full path to PHP CLI.';
 $_['schedule_create'] = 'New task';
 $_['schedule_first'] = 'Save an import profile under Products → Supplier price list first.';

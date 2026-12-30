@@ -31,6 +31,8 @@ try {
 	}
 	if (!$config->get('module_exchange_status') || $config->get('config_maintenance')) exit(0);
 	$registry->set('event', new Engine\Event($registry));
+	$registry->set('log', new Library\Log('ocn_exchange.log'));
+	$registry->set('cache', new Library\Cache(defined('CACHE_ENGINE') ? CACHE_ENGINE : 'file', 3600));
 	$registry->set('factory', new Engine\Factory($registry));
 	$registry->set('load', new Engine\Loader($registry));
 	$language = new Library\Language($config->get('config_language_admin') ?: 'en-gb');

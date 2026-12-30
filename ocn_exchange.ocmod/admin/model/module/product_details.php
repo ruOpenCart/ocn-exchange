@@ -1,10 +1,12 @@
 <?php
 namespace Opencart\Admin\Model\Extension\OcnExchange\Module;
 
+require_once __DIR__ . '/detail_fields.php';
+
 /** Product metadata. All catalog reads, locks and writes are per batch, never per product. */
 class ProductDetails extends \Opencart\System\Engine\Model {
 	private const EMPTY = [
-		'image' => '', 'images' => [], 'attributes' => [], 'manufacturer' => [0, ''],
+		'image' => '', 'images' => [], 'attributes' => [], 'downloads' => [], 'manufacturer' => [0, ''],
 		'meta_title' => '', 'meta_description' => '', 'meta_keyword' => '', 'seo_keyword' => []
 	];
 
@@ -26,6 +28,7 @@ class ProductDetails extends \Opencart\System\Engine\Model {
 
 	/** Keep raw text, sort orders and primary keys for exact compare-and-swap and undo. */
 	private function loadState(array $ids, int $language, int $store, bool $lock, array $fields): array {
+		DetailFields::checkAccess($this->user, array_keys($fields));
 		$ids = array_unique(array_filter(array_map('intval', $ids)));
 		if (!$ids || !$fields) {
 			return [];
@@ -74,6 +77,16 @@ class ProductDetails extends \Opencart\System\Engine\Model {
 				}
 			}
 		}
+		if (isset($fields['downloads'])) {
+			$sql = "SELECT pd.product_id,pd.download_id,d.filename,d.mask,d.date_added
+				FROM {$p}product_to_download pd LEFT JOIN {$p}download d ON d.download_id=pd.download_id
+				WHERE pd.product_id IN ($list) ORDER BY pd.product_id,pd.download_id";
+			foreach ($this->db->query($sql . $end)->rows as $row) {
+				if (isset($state[$row['product_id']])) {
+					$state[$row['product_id']]['downloads'][(int)$row['download_id']] = $this->downloadHash($row);
+				}
+			}
+		}
 		if (isset($fields['seo_keyword'])) {
 			$values = "'" . implode("','", $ids) . "'";
 			$sql = "SELECT seo_url_id,`value`,keyword,sort_order FROM {$p}seo_url
@@ -89,6 +102,7 @@ class ProductDetails extends \Opencart\System\Engine\Model {
 
 	private function display(string $field, mixed $value): string {
 		return match ($field) {
+			'downloads' => $this->json(array_keys($value)),
 			'images' => implode(' | ', array_column($value, 1)),
 			'attributes' => $this->json((object)array_map([$this, 'decode'], $value)),
 			'manufacturer' => $this->decode($value[1]),
@@ -144,8 +158,30 @@ class ProductDetails extends \Opencart\System\Engine\Model {
 		return $previous;
 	}
 
+	private function downloadHash(array $row): string {
+		return hash('sha256', $this->json([$row['filename'], $row['mask'], $row['date_added']]));
+	}
+
+	private function downloads(string $text): array {
+		$list = json_decode($text, false, 3);
+		if (!is_array($list)) {
+			throw new \DomainException('px_downloads');
+		}
+		$ids = [];
+		foreach ($list as $id) {
+			if (!is_int($id) || $id < 1 || $id > 2147483647 || isset($ids[$id])) {
+				throw new \DomainException('px_downloads');
+			}
+			$ids[$id] = '';
+		}
+		ksort($ids, SORT_NUMERIC);
+		return $ids;
+	}
+
 	private function target(string $field, string $text, mixed $old): mixed {
 		switch ($field) {
+			case 'downloads':
+				return $this->downloads($text);
 			case 'image':
 				return $text;
 			case 'images':
@@ -228,7 +264,7 @@ class ProductDetails extends \Opencart\System\Engine\Model {
 
 	/** Called both during dry run and under operation locks. Validate the target and its undo references. */
 	private function validate(array &$plans, int $store, bool $lock): array {
-		$errors = $names = $ids = $paths = [];
+		$errors = $names = $ids = $paths = $downloads = [];
 		foreach ($plans as $line => $plan) {
 			$to = $plan['to'];
 			$from = $plan['from'];
@@ -258,6 +294,7 @@ class ProductDetails extends \Opencart\System\Engine\Model {
 					}
 				}
 				$ids += $side['attributes'] ?? [];
+				$downloads += $side['downloads'] ?? [];
 			}
 		}
 		$available = [];
@@ -266,9 +303,24 @@ class ProductDetails extends \Opencart\System\Engine\Model {
 			$sql = 'SELECT attribute_id FROM ' . DB_PREFIX . "attribute WHERE attribute_id IN ($list)";
 			$available = array_column($this->db->query($sql . ($lock ? ' FOR UPDATE' : ''))->rows, null, 'attribute_id');
 		}
+		$files = [];
+		if ($downloads) {
+			$list = implode(',', array_map('intval', array_keys($downloads)));
+			$sql = 'SELECT download_id,filename,mask,date_added FROM ' . DB_PREFIX . "download WHERE download_id IN ($list) ORDER BY download_id";
+			foreach ($this->db->query($sql . ($lock ? ' FOR UPDATE' : ''))->rows as $row) {
+				$files[$row['download_id']] = $this->downloadHash($row);
+			}
+		}
 		$manufacturers = $this->manufacturers($names, $store, $lock);
 		foreach ($plans as $line => &$plan) {
 			foreach (['from','to'] as $side) {
+				foreach ($plan[$side]['downloads'] ?? [] as $id => $hash) {
+					if (!isset($files[$id]) || ($hash !== '' && $hash !== $files[$id])) {
+						$errors[$line] = $hash === '' ? 'px_downloads' : 'px_changed';
+						break;
+					}
+					$plan[$side]['downloads'][$id] = $files[$id];
+				}
 				if (array_diff_key($plan[$side]['attributes'] ?? [], $available)) {
 					$errors[$line] = 'px_attributes';
 				}
@@ -348,7 +400,7 @@ class ProductDetails extends \Opencart\System\Engine\Model {
 			$result = &$results[$line];
 			if (isset($errors[$line])) {
 				$result['reason'] = $errors[$line];
-				$result['status'] = $errors[$line] === 'px_seo_exists' ? 'conflict' : 'error';
+				$result['status'] = in_array($errors[$line], ['px_seo_exists','px_changed'], true) ? 'conflict' : 'error';
 				continue;
 			}
 			$from = $to = [];
@@ -379,6 +431,7 @@ class ProductDetails extends \Opencart\System\Engine\Model {
 		$fields = $plans = $checks = $restore = [];
 		foreach ($rows as $row) {
 			$fields += array_intersect_key($row['after'], self::EMPTY);
+			$fields += array_intersect_key($row['meta']['details']['to'] ?? [], self::EMPTY);
 		}
 		if (!$fields) {
 			return [];
@@ -460,6 +513,14 @@ class ProductDetails extends \Opencart\System\Engine\Model {
 					case 'meta_description':
 						$columns['product_description'][$field][$id] = $this->quote($value);
 						break;
+					case 'downloads':
+						foreach (array_keys(array_diff_key($old, $value)) as $key) {
+							$remove['product_to_download'][] = "($id," . (int)$key . ')';
+						}
+						foreach (array_keys(array_diff_key($value, $old)) as $key) {
+							$insert['product_to_download'][] = "($id," . (int)$key . ')';
+						}
+						break;
 					case 'attributes':
 						foreach ($old as $attr => $text) {
 							if (($value[$attr] ?? null) !== $text) {
@@ -493,6 +554,7 @@ class ProductDetails extends \Opencart\System\Engine\Model {
 				}
 			}
 		}
+		DetailFields::checkAccess($this->user, array_keys($fields));
 		foreach ($columns as $table => $values) {
 			$scope = $table === 'product_description' ? " AND language_id=$language" : '';
 			foreach ($values as $column => $data) {
@@ -505,6 +567,7 @@ class ProductDetails extends \Opencart\System\Engine\Model {
 			}
 		}
 		$keys = [
+			'product_to_download' => '(product_id,download_id)',
 			'product_image' => '(product_id,product_image_id)',
 			'product_attribute' => '(product_id,attribute_id,language_id)',
 			'seo_url' => 'seo_url_id'
@@ -516,6 +579,7 @@ class ProductDetails extends \Opencart\System\Engine\Model {
 			}
 		}
 		$names = [
+			'product_to_download' => 'product_id,download_id',
 			'product_image' => 'product_id,product_image_id,image,sort_order',
 			'product_attribute' => 'product_id,attribute_id,language_id,text',
 			'seo_url' => 'seo_url_id,store_id,language_id,`key`,`value`,keyword,sort_order'

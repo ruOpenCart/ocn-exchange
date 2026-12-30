@@ -97,7 +97,7 @@ class Sink(StreamRequestHandler):
 def services(tmp, source, php, ssh_port=None):
     assert tmp.name.startswith('ocnx-') and tmp.resolve() in source.resolve().parents
     original = source.read_bytes()
-    with ThreadingHTTPServer(('127.0.0.1', 0), Feed) as feed, ThreadingTCPServer(('127.0.0.1', 0), Sink) as smtp:
+    with ThreadingHTTPServer(('127.0.0.1', int(os.environ['OCN_HTTPS_PORT'])), Feed) as feed, ThreadingTCPServer(('127.0.0.1', int(os.environ['OCN_SMTP_PORT'])), Sink) as smtp:
         feed.socket = certificate(tmp, php).wrap_socket(feed.socket, server_side=True)
         feed.files, feed.requests, smtp.messages = {}, [], []
         feed.fail = False
@@ -203,6 +203,7 @@ register_shutdown_function(static function () {
         first, = api(ROUTE+'save', config)['schedules']
         ident = first['id']
         assert first['enabled'] and first['status'] == 'waiting' and first['next']
+        assert 'auto_apply' not in first  # Legacy tasks remain review-only.
         def branch():
             assert total >= 2
             store = sql("INSERT INTO oc_store SET name='South',url='https://south.invalid/'; SELECT LAST_INSERT_ID()")
@@ -218,7 +219,7 @@ register_shutdown_function(static function () {
         if demo:
             branch()
             print('Local TLS test feed', config['url'], 'failure URL', ORIGIN+'/missing.csv', flush=True)
-            print('http://127.0.0.1:4140/admin/ (tester)', flush=True)
+            print('http://127.0.0.1:' + os.environ['OCN_HTTP_PORT'] + '/admin/', flush=True)
             wait('Press Enter to stop and remove the temporary shop. ')
             return
 
@@ -371,3 +372,92 @@ register_shutdown_function(static function () {
         assert len(smtp.messages) == 4
         api(ROUTE+'delete', dict(id=task, ocn_risk_ack=1))
         print('SCHEDULE second store: product and category restrictions, independent pricing and no writes OK', flush=True)
+
+        from operation_test import OP, complete, confirm, rollback
+        ack = dict(auto_ack=1, ocn_risk_ack=1)
+        options = config | dict(auto_apply=1, auto_rows=1, auto_price=20, auto_stock=5, email=0)
+        api(ROUTE+'save', options | ack, True)  # Category mapping is never eligible.
+        safe = settings | dict(format='csv', columns=HEADERS, mapping=MAPPING[:3]+[''], markup='0')
+        name = 'Auto stock'
+        pid = api(PROFILE+'save', dict(name=name, kind='import', settings=json.dumps(safe)))['id']
+        options['profile_id'] = pid
+        for invalid in [{}, dict(auto_ack=1), dict(ocn_risk_ack=1), ack | dict(auto_rows=101),
+                        ack | dict(auto_price=51), ack | dict(auto_stock=0)]:
+            api(ROUTE+'save', options | invalid, True)
+        automatic, = api(ROUTE+'save', options | ack)['schedules']
+        key = automatic['id']
+        assert automatic['auto_apply'] and 'fingerprint' not in automatic
+        api(ROUTE+'run', dict(id=key), True)
+
+        def prices(*rows):
+            feed.files['/prices.csv'] = b'\xef\xbb\xbf' + csv_file(HEADERS, rows)
+
+        unchanged = 'SELECT COUNT(*) FROM oc_product WHERE product_id IN (200001,200002) AND price=75 AND quantity=50'
+        good = ['EXT-001', '90', '45', '']
+        for batch in [(['EXT-001', '91', '45', ''],), (['EXT-001', '90', '44', ''],),
+                      (good, ['EXT-002', '80', '48', ''])]:
+            prices(*batch)
+            worker(key, expected=1)
+            blocked = item(key)
+            assert not blocked['enabled'] and blocked['reason'] == 'auto_limit', blocked
+            assert sql(unchanged) == '2'
+            api(ROUTE+'toggle', dict(id=key), True)
+            api(ROUTE+'toggle', dict(id=key, **ack))
+        prices(good)
+        worker(key)
+        done = item(key)
+        assert done['reason'] == 'auto_done' and done['applied'] == 1, done
+        assert sql('SELECT COUNT(*) FROM oc_product WHERE product_id=200001 AND price=90 AND quantity=45') == '1'
+        assert any(r['operation'] == done['operation'] and r['can_rollback'] for r in api(OP+'history', dict(page=1))['rows'])
+        worker(key)
+        assert item(key)['reason'] == 'auto_unchanged'
+        assert complete(api, confirm(api, rollback(api, done['operation'])))['applied'] == 1
+        assert sql(unchanged) == '2'
+
+        # Simulate a late quantity conflict after preview, then fail the journal after the product updates.
+        pair = api(ROUTE+'save', options | ack | dict(auto_rows=2))['schedules']
+        pair_id, = [entry['id'] for entry in pair if entry['id'] != key]
+        prices(good, ['EXT-002', '80', '48', ''])
+        faults = [
+            ("BEFORE UPDATE ON oc_ocn_exchange_import FOR EACH ROW "
+             "UPDATE oc_product SET quantity=49 WHERE product_id=200002 AND NEW.phase='submitted'", 'auto_conflict'),
+            ("BEFORE UPDATE ON oc_ocn_exchange_journal FOR EACH ROW "
+             "SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Deliberate test failure'", 'task_failed'),
+        ]
+        for fault, reason in faults:
+            sql('CREATE TRIGGER schedule_fault ' + fault)
+            try:
+                worker(pair_id, expected=1)
+            finally:
+                sql('DROP TRIGGER schedule_fault')
+            blocked = item(pair_id)
+            assert not blocked['enabled'] and blocked['reason'] == reason, blocked
+            job = blocked['job']
+            assert sql(unchanged) == '2'
+            assert sql(f"SELECT phase FROM oc_ocn_exchange_import WHERE job='{job}'") == 'ready'
+            assert sql(f"SELECT state FROM oc_ocn_exchange_operation WHERE source_id='{job}'") == 'preview'
+            assert sql("SELECT COUNT(*) FROM oc_ocn_exchange_journal JOIN oc_ocn_exchange_operation USING(operation) "
+                       f"WHERE source_id='{job}' AND status='pending'") == '2'
+            api(ROUTE+'toggle', dict(id=pair_id, **ack))
+        api(ROUTE+'delete', dict(id=pair_id, ocn_risk_ack=1))
+        print('SCHEDULE late conflict and journal failure roll back the entire batch and confirmation OK', flush=True)
+
+        group = int(sql(f'SELECT user_group_id FROM oc_user WHERE user_id={owner}'))
+        where = f'WHERE user_group_id={group}'
+        original = sql('SELECT HEX(permission) FROM oc_user_group '+where)
+        permissions = json.loads(bytes.fromhex(original))
+        permissions['modify'].remove('catalog/product')
+        reduced = json.dumps(permissions).encode().hex()
+        requests = list(feed.requests)
+        try:
+            sql(f"UPDATE oc_user_group SET permission=UNHEX('{reduced}') {where}")
+            worker(key, expected=1)
+        finally:
+            sql(f"UPDATE oc_user_group SET permission=UNHEX('{original}') {where}")
+        assert item(key)['reason'] == 'error_permission' and feed.requests == requests
+        api(ROUTE+'toggle', dict(id=key, **ack))
+        api(PROFILE+'save', dict(id=pid, name=name, kind='import', settings=json.dumps(safe | dict(markup='1')), ocn_risk_ack=1))
+        worker(key, expected=1)
+        assert item(key)['reason'] == 'auto_profile' and feed.requests == requests
+        api(ROUTE+'delete', dict(id=key, ocn_risk_ack=1))
+        print('SCHEDULE automatic thresholds, consent, history, rollback, permissions and profile pinning OK', flush=True)

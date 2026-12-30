@@ -9,6 +9,7 @@ $_['px_exists'] = 'The SKU or model is already in use.';
 $_['px_image'] = 'Check both existing and new images. Use readable JPG, JPEG, PNG, GIF, WebP or AVIF files with paths starting at catalog/.';
 $_['px_images'] = 'Separate additional image paths with “ | ”. Check the files and remove duplicates, including the main image.';
 $_['px_attributes'] = 'Enter attributes as a JSON object. Use existing attribute IDs without duplicates and provide string values.';
+$_['px_downloads'] = 'Enter a JSON array of existing download IDs without duplicates, for example [12,18].';
 $_['px_manufacturer'] = 'No manufacturer or multiple manufacturers match this name in the selected store.';
 $_['px_meta'] = 'Each meta tag must contain 1 to 255 characters after HTML escaping.';
 $_['px_seo'] = 'Use 1 to 64 characters for the SEO keyword. Allowed characters are Latin, Cyrillic and Greek letters, digits, hyphens, underscores and single slashes between path segments.';

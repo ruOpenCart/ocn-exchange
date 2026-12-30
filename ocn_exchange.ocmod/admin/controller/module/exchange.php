@@ -71,6 +71,7 @@ class Exchange extends \Opencart\System\Engine\Controller {
 		$data['can_apply'] = $write && $this->user->hasPermission('modify', $import);
 		$data['can_products'] = $this->user->hasPermission('access', 'catalog/product');
 		$data['can_categories'] = $this->user->hasPermission('access', 'catalog/category');
+		$data['can_downloads'] = $this->user->hasPermission('access', 'catalog/download');
 		$data['can_apply_categories'] = $data['can_apply'] && $data['can_categories'] && $this->user->hasPermission('modify', 'catalog/category');
 		$data['can_profiles'] = $this->user->hasPermission('access', 'extension/ocn_exchange/profile');
 		foreach (['list', 'save', 'delete'] as $action) {

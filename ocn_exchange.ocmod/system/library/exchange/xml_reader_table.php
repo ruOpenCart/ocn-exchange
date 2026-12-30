@@ -20,7 +20,7 @@ final class XmlReaderTable {
 	private const FIELDS = [
 		'product_id', 'sku', 'model', 'name', 'price', 'quantity', 'export_id', 'status', 'category',
 		'manufacturer', 'options', 'variants', 'discounts', 'specials', 'translations', 'image', 'images',
-		'attributes', 'meta_title', 'meta_description', 'meta_keyword', 'seo_keyword'
+		'attributes', 'downloads', 'meta_title', 'meta_description', 'meta_keyword', 'seo_keyword'
 	];
 
 	public function __construct(private string $path, private string $format, private bool $categories = false) {

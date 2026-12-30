@@ -38,3 +38,4 @@ function checkedRows(array $types, iterable $rows): \Generator {
 
 require_once __DIR__ . '/csv.php';
 require_once __DIR__ . '/xlsx.php';
+require_once __DIR__ . '/stream_writer.php';

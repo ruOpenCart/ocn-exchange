@@ -22,7 +22,8 @@
         <button type="button" class="nav-link{% if loop.first %} active{% endif %}" id="tab-{{ tab }}" data-bs-toggle="tab" data-bs-target="#exchange-{{ tab }}" role="tab" aria-controls="exchange-{{ tab }}" aria-selected="{{ loop.first ? 'true' : 'false' }}">{{ _context['tab_' ~ tab] }}</button>
       {% endfor %}
     </div>
-    {% set product_details = ['image','images','attributes','meta_title','meta_description','meta_keyword','seo_keyword','options','variants','discounts','specials','translations'] %}
+    {% set product_details = ['image','images','attributes','downloads','meta_title','meta_description','meta_keyword','seo_keyword','options','variants','discounts','specials','translations'] %}
+    {% if not can_downloads %}{% set product_details = product_details|filter(field => field != 'downloads') %}{% endif %}
     <div class="tab-content">
       <section class="tab-pane active" id="exchange-export" role="tabpanel" aria-labelledby="tab-export">
         {% if not settings.status or not can_export %}
@@ -95,6 +96,14 @@
                       <select id="exchange-format" class="form-select" name="format">
                         <option value="xlsx">XLSX</option><option value="csv">CSV (UTF-8)</option>
                         <option value="xml">XML</option><option value="yml">YML</option>
+                      </select>
+                    </div>
+                    <div class="col-sm-4" data-xlsx>
+                      <label class="form-label" for="exchange-writer">{{ entry_writer }}</label>
+                      <select class="form-select" name="writer" id="exchange-writer">
+                        <option value="auto">{{ text_writer_auto }}</option>
+                        <option value="stream">{{ text_writer_stream }}</option>
+                        <option value="simple">SimpleXLSXGen</option>
                       </select>
                     </div>
                     <div class="col-sm-4" data-csv hidden>
@@ -249,6 +258,7 @@
                   <div class="mb-2" data-mode="{{ mode }}" hidden>
                     {{ _context['text_import_' ~ mode] }}
                     <span class="text-nowrap">{{ button_template }}
+                      {% if mode == 'products' %}<a href="{{ import_urls.template }}&amp;mode=products&amp;format=xlsx&amp;book=1">{{ text_workbook }}</a>{% endif %}
                       {% for format in (mode == 'categories' ? ['xlsx','csv','xml'] : ['xlsx','csv','xml','yml']) %}<a class="ms-2" href="{{ import_urls.template }}&amp;mode={{ mode }}&amp;format={{ format }}">{{ format|upper }}</a>{% endfor %}
                     </span>
                   </div>
@@ -264,6 +274,10 @@
                     <dd class="col-md-9">{{ help_product_images }} <code>catalog/side.jpg | catalog/back.jpg</code>.</dd>
                     <dt class="col-md-3">{{ column_attributes }}</dt>
                     <dd class="col-md-9">{{ help_product_attributes }} <code>{"12":"LED","18":"220 V"}</code>.</dd>
+                    {% if can_downloads %}
+                      <dt class="col-md-3">{{ column_downloads }}</dt>
+                      <dd class="col-md-9">{{ help_product_downloads }}</dd>
+                    {% endif %}
                     <dt class="col-md-3">{{ text_product_meta }}</dt>
                     <dd class="col-md-9">{{ help_product_meta }}</dd>
                     <dt class="col-md-3">{{ column_seo_keyword }}</dt>
@@ -481,6 +495,7 @@
       {% if show_schedule %}
       <section class="tab-pane" id="exchange-schedule" role="tabpanel" aria-labelledby="tab-schedule">
         <div id="schedule-panel"
+             data-auto-confirm="{{ auto_confirm|e('html_attr') }}"
              {% for action in ['list','save','run','toggle','delete'] %}data-url-{{ action }}="{{ schedule_urls[action] }}" {% endfor %}
              {% for key in ['failure','loading','running','saved','deleted','confirm','empty','enable','disable','invalid','missing'] %}data-{{ key }}="{{ _context['schedule_' ~ key]|e('html_attr') }}" {% endfor %}>
           <p>{{ schedule_intro }}</p>
@@ -538,6 +553,17 @@
                       <input type="checkbox" class="form-check-input" id="schedule-email" name="email" value="1"/>
                       <label class="form-check-label" for="schedule-email">{{ schedule_email }}</label>
                     </div>
+                    <div class="form-check mb-3">
+                      <input type="checkbox" class="form-check-input" id="schedule-auto" value="1" aria-controls="schedule-limits"/>
+                      <label class="form-check-label" for="schedule-auto">{{ auto_apply }}</label>
+                    </div>
+                    <fieldset id="schedule-limits" disabled hidden>
+                      <p class="alert alert-warning">{{ auto_help }}</p>
+                      {% for key, limit in {'rows':[20,100], 'price':[10,50], 'stock':[10,10000]} %}
+                        <label class="form-label" for="schedule-auto-{{ key }}">{{ _context['auto_' ~ key] }}</label>
+                        <input type="number" class="form-control mb-3" id="schedule-auto-{{ key }}" value="{{ limit[0] }}" min="1" max="{{ limit[1] }}" required/>
+                      {% endfor %}
+                    </fieldset>
                     <button type="submit" class="btn btn-primary">{{ schedule_add }}</button>
                   </fieldset>
                 </div>
@@ -563,6 +589,13 @@
                 <span class="badge text-bg-danger" data-state="error" hidden>{{ schedule_error }}</span>
               </div>
               <div class="text-break text-muted" data-source></div>
+              <div data-auto class="my-2" hidden>
+                <strong>{{ auto_apply }}</strong>
+                {% for key in ['rows','price','stock'] %}
+                  <div>{{ _context['auto_' ~ key] }} — <span data-auto-{{ key }}></span></div>
+                {% endfor %}
+                <div data-count hidden>{{ auto_applied }} — <span data-applied></span></div>
+              </div>
               <div class="my-2 d-flex flex-wrap gap-2">
                 <span data-frequency></span>
                 <span data-email hidden><i class="fa-solid fa-envelope" aria-hidden="true"></i> {{ schedule_notify }}</span>

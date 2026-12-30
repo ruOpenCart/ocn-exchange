@@ -1,5 +1,6 @@
 """Windows integration test. Run from the package directory with a local MariaDB or MySQL 8 bin path."""
 import html
+import os
 from getpass import getpass
 from http.cookiejar import CookieJar
 import json
@@ -76,12 +77,6 @@ if DEMO:
 DBKEY = secrets.token_hex(14)
 
 
-def port():
-    with socket.socket() as sock:
-        sock.bind(('127.0.0.1', 0))
-        return sock.getsockname()[1]
-
-
 def run(args, **options):
     result = sp.run(args, capture_output=True, **options)
     output = (result.stdout + result.stderr).decode('utf8', 'replace')
@@ -104,7 +99,8 @@ def test(tmp):
         (directory / 'config.php').touch(exist_ok=False)
 
     dbdir = tmp / 'db'
-    dbport = port()
+    dbport = int(os.environ['OCN_DB_PORT'])
+    print(os.environ['OCN_PROJECT'], os.environ['OCN_TARGET'], 'http://127.0.0.1:' + os.environ['OCN_HTTP_PORT'], flush=True)
     mysql = not (BIN / 'mariadbd.exe').exists()
     if mysql:
         binary = BIN / 'mysqld.exe'
@@ -141,7 +137,7 @@ def test(tmp):
             raise RuntimeError('Cannot verify isolated datadir')
         sql('CREATE DATABASE exchange_lab CHARACTER SET utf8mb4')
         client.append('exchange_lab')
-        http_port = 4140 if DEMO else port() if LAYERS or SCOPE or UPDATER or PLATFORM or mysql else 4144 if ACCEPTANCE else 4145 if DETAILS or CALC else 4141
+        http_port = int(os.environ['OCN_HTTP_PORT'])
         addr = '127.0.0.1:' + str(http_port)
         with socket.socket() as probe:
             probe.bind(('127.0.0.1', http_port))
@@ -292,7 +288,7 @@ def exercise(base, sql, peaks):
             cases(api, sql, peaks, browser, base, token, DEMO)
             if not DEMO:
                 return
-        print('http://127.0.0.1:4140/admin/ (tester)', flush=True)
+        print(base.split('index.php')[0], flush=True)
         input('Press Enter to stop and remove the temporary shop. ')
         return
 

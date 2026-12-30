@@ -159,6 +159,10 @@ class Export extends \Opencart\System\Engine\Controller {
 		if (!in_array($format, ['xlsx', 'csv', 'xml', 'yml'], true) || ($categories && $format === 'yml') || !in_array($delimiter, [';', ',', 'tab'], true) || !in_array($decimal, ['.', ','], true)) {
 			throw new \DomainException('error_export_options');
 		}
-		return compact('header', 'format', 'delimiter', 'decimal');
+		$writer = $post['writer'] ?? 'auto';
+		if (!in_array($writer, ['auto', 'simple', 'stream'], true)) {
+			throw new \DomainException('error_export_options');
+		}
+		return compact('header', 'format', 'delimiter', 'decimal', 'writer');
 	}
 }

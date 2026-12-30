@@ -11,7 +11,7 @@ def xlsx_rows(data):
         assert book.testzip() is None
         sheet = ElementTree.fromstring(book.read('xl/worksheets/sheet1.xml'))
         assert not sheet.findall('.//{*}f') and not sheet.findall('.//{*}hyperlink')
-        strings = ElementTree.fromstring(book.read('xl/sharedStrings.xml'))
+        strings = ElementTree.fromstring(book.read('xl/sharedStrings.xml')) if 'xl/sharedStrings.xml' in book.namelist() else []
         shared = [''.join(item.itertext()) for item in strings]
         for row in sheet.findall('.//{*}row'):
             values = []
@@ -19,7 +19,7 @@ def xlsx_rows(data):
                 value = cell.findtext('{*}v', '')
                 if cell.get('t') == 's' and value:
                     value = shared[int(value)]
-                values.append(value)
+                values.append(''.join(cell.itertext()) if cell.get('t') == 'inlineStr' else value)
             yield values
 
 
@@ -96,7 +96,8 @@ def check_export(api, sql, browser, base, token, peaks, russian=False):
     assert api(route + 'count', dict(opts, category_id=20))['total'] == 0
     for change in [{'columns[]': ['sku']}, {'columns[]': ['product_id'] * 2}, {'ids': 'abc'}, {'store_id': -1}]:
         api(route + 'start', opts | change, True)
-    api(route + 'start', opts, True)  # XLSX limit
+    api(route + 'start', dict(opts, writer='simple'), True)  # legacy XLSX limit
+    fetch(opts, 10000)
     one = dict(opts, ids='100001,100002')
     job, rows = fetch(one, 2)
     assert rows[1][1:5] == ['000000123456789012345678', '0.0000', 'Item 1', '0']

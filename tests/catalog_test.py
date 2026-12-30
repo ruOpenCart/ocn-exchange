@@ -125,12 +125,17 @@ def cases(api, sql, peaks, browser, base, token):
     api(profile + 'save', dict(config, settings=json.dumps(dict(opts, token='forbidden'))), True)
     assert any(item['id'] == saved and item['name'] == 'Tree A' for item in api(profile + 'list', {})['profiles'])
     for fmt in ('csv', 'xlsx'):
-        for mode, width in (('categories', 6), ('products', 20)):
+        for mode, width in (('categories', 6), ('products', 21)):
             _, template = download(IMPORT + 'template&mode=' + mode + '&format=' + fmt, fmt)
             assert len(template) == 1 and len(template[0]) == width, template
         book, tree = export('categories', columns, fmt, category_id=ids[0], subcategories=1, profile_id=saved)
         assert len(tree) == 4 and tree[-1][1] == path and tree[-1][4] == branch, tree
         assert compare('categories', book, fmt)['unchanged'] == 3
+    import zipfile
+    both, _ = download(IMPORT + 'template&mode=products&format=xlsx&book=1', 'xlsx')
+    with zipfile.ZipFile(io.BytesIO(both)) as workbook:
+        assert b'Prices' in workbook.read('xl/workbook.xml')
+        assert 'xl/worksheets/sheet2.xml' in workbook.namelist()
     protected_profile('delete', dict(id=saved))
     assert api(profile + 'list', {})['profiles'] == original_profiles
     headers = dict(mode='categories', format='xlsx', columns=tree[0], mapping=columns)
@@ -198,6 +203,13 @@ def cases(api, sql, peaks, browser, base, token):
     verify()
     assert sql(relations) == before
     product = sql("SELECT product_id FROM oc_product WHERE model='OCNX-1'")
+    sql("INSERT INTO oc_download SET download_id=90001, filename='demo.bin',mask='demo',date_added=NOW()")
+    linked = run('update', 1, ['model','downloads'], 'OCNX-1;[90001]\n')
+    lookup = f'SELECT COUNT(*) FROM oc_product_to_download WHERE product_id={product} AND download_id=90001'
+    assert sql(lookup) == '1'
+    run('rollback', 1, undo=linked['operation'])
+    assert sql(lookup) == '0'
+    print('Download assignment and rollback OK', flush=True)
     _, invalid = check(api, 'products', ['model', 'name', 'price', 'quantity', 'sku'],
                        'NoName;;5;2;A1\nNoPrice;A;;2;A2\nCollision;A;1;2;000000000001\n'
                        'NewA;A;1;2;DUPE\nNewB;B;1;2;DUPE\n')

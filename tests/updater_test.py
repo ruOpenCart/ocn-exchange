@@ -12,8 +12,8 @@ from matrix import ROOT, CODE, ROUTE, CANDIDATE, baseline, digest
 from upgrade_test import PROFILE, prepare, verify, verify_schema
 
 CENTER = 'extension/ocn_updater/other/updater'
-PREVIOUS = '1.4.0'
-TARGET = '1.5.0'
+PREVIOUS = '1.5.0'
+TARGET = '1.6.0'
 UPDATER = Path(os.environ.get('OCN_UPDATER_ZIP', ROOT.parent / 'updater/dist/ocn_updater.ocmod.zip'))
 
 

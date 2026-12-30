@@ -7,8 +7,12 @@ use Opencart\System\Library\Mail;
 require_once DIR_EXTENSION . 'ocn_exchange/system/library/source.php';
 require_once __DIR__ . '/profile.php';
 require_once __DIR__ . '/import_job.php';
+require_once __DIR__ . '/operation.php';
+require_once __DIR__ . '/schedule_policy.php';
+require_once __DIR__ . '/schedule_apply.php';
 
 final class Schedule extends \Opencart\System\Engine\Model {
+	use ScheduleApply;
 	private const DIR = DIR_STORAGE . 'ocn_exchange/schedules/';
 	private const PERMISSIONS = [
 		'access'=>['extension/ocn_exchange/module/exchange','extension/ocn_exchange/import','extension/ocn_exchange/profile',
@@ -102,7 +106,13 @@ final class Schedule extends \Opencart\System\Engine\Model {
 		Source::validate($url, $secret, $pin);
 		$owner = (int)$this->user->getId();
 		$id = bin2hex(random_bytes(16));
-		$this->write(compact('id','owner','url','secret','pin','interval') + [
+		$options = [];
+		if (($data['auto_apply'] ?? '') === '1') {
+			self::acknowledge($data);
+			$options = SchedulePolicy::limits($data) + ['auto_apply'=>true, 'fingerprint'=>SchedulePolicy::fingerprint($profile['settings'])];
+			$this->authorize($owner);
+		}
+		$this->write(compact('id','owner','url','secret','pin','interval') + $options + [
 			'profile_id'=>$profile['id'], 'name'=>$profile['name'], 'email'=>($data['email'] ?? '') === '1',
 			'enabled'=>true, 'last'=>0, 'next'=>time() + $interval * 60, 'status'=>'waiting', 'reason'=>'task_waiting'
 		]);
@@ -122,10 +132,18 @@ final class Schedule extends \Opencart\System\Engine\Model {
 						if (($data['ocn_risk_ack'] ?? '') !== '1') throw new \DomainException('error_risk_ack');
 						if (!unlink(self::DIR . $row['id'] . '.json')) throw new \DomainException('task_storage');
 					} elseif ($action === 'toggle') {
+						if (!$row['enabled'] && !empty($row['auto_apply'])) {
+							self::acknowledge($data);
+							$this->guard($row);
+						}
 						$row['enabled'] = !$row['enabled'];
 						$row['next'] = time() + $row['interval'] * 60;
 						$this->write($row);
 					} elseif ($action === 'run' && $row['enabled']) {
+						if (!empty($row['auto_apply'])) {
+							self::acknowledge($data);
+							if ($row['reason'] === 'task_interrupted') throw new \DomainException('auto_conflict');
+						}
 						if ($this->config->get('config_maintenance')) throw new \DomainException('task_maintenance');
 						$this->execute($row);
 					} else {
@@ -148,14 +166,15 @@ final class Schedule extends \Opencart\System\Engine\Model {
 			foreach (['next','last'] as $key) {
 				$row[$key] = $row[$key] ? gmdate('Y-m-d H:i:s', $row[$key]) : '';
 			}
-			unset($row['secret'], $row['pin'], $row['owner']);
+			unset($row['secret'], $row['pin'], $row['owner'], $row['fingerprint']);
 			$schedules[] = $row;
 		}
 		return compact('profiles','schedules');
 	}
 
 	private function execute(array $row): bool {
-		unset($row['job'], $row['revision'], $row['rows'], $row['issues'], $row['mail_failed']);
+		unset($row['job'], $row['revision'], $row['rows'], $row['issues'], $row['mail_failed'], $row['operation'], $row['applied']);
+		$auto = !empty($row['auto_apply']);
 		$row['last'] = time();
 		$row['next'] = time() + $row['interval'] * 60;
 		$row['status'] = 'error';
@@ -164,7 +183,7 @@ final class Schedule extends \Opencart\System\Engine\Model {
 		$tmp = self::DIR . bin2hex(random_bytes(16)) . '.part';
 		try {
 			if (!$this->allowed()) throw new \DomainException('error_permission');
-			$profile = $this->profiles()[$row['profile_id']] ?? null;
+			$profile = $auto ? $this->guard($row) : ($this->profiles()[$row['profile_id']] ?? null);
 			if (!$profile || $profile['settings']['format'] !== strtolower(pathinfo($row['url'], PATHINFO_EXTENSION))) {
 				throw new \DomainException('task_profile');
 			}
@@ -173,11 +192,13 @@ final class Schedule extends \Opencart\System\Engine\Model {
 				'report_days'=>(int)$this->config->get('module_exchange_report_days')];
 			Source::fetch($row['url'], $row['secret'], $row['pin'], $tmp);
 			$row += (new ImportJob($this->registry))->scheduled($tmp, $profile['id'], $profile['settings'], $settings);
-			$row['status'] = $row['issues'] ? 'error' : 'ok';
+			if ($auto && $row['issues']) throw new \DomainException('task_issues');
 			$row['reason'] = $row['issues'] ? 'task_issues' : 'task_done';
+			if ($auto) $row['reason'] = $this->apply($row, $settings['report_days']);
+			$row['status'] = $row['issues'] ? 'error' : 'ok';
 		} catch (\Throwable $e) {
 			$row['reason'] = self::reason($e);
-			if (in_array($row['reason'], ['error_permission','task_profile'], true)) $row['enabled'] = false;
+			if ($auto || in_array($row['reason'], ['error_permission','task_profile'], true)) $row['enabled'] = false;
 		} finally {
 			if (is_file($tmp)) unlink($tmp);
 		}
@@ -193,7 +214,7 @@ final class Schedule extends \Opencart\System\Engine\Model {
 		$code = $error->getMessage();
 		return in_array($code, ['error_permission','error_risk_ack','task_storage','task_maintenance','task_busy','task_invalid','task_profile',
 			'source_invalid','source_blocked','source_auth','source_failed','source_size','source_support',
-			'catalog_profile_headers','supplier_profile_changed'], true) ? $code : 'task_failed';
+			'catalog_profile_headers','supplier_profile_changed','task_issues','auto_conflict','auto_limit','auto_profile'], true) ? $code : 'task_failed';
 	}
 
 	private function notify(array &$row): void {
@@ -234,6 +255,7 @@ final class Schedule extends \Opencart\System\Engine\Model {
 			foreach ($ids as $id) {
 				$row = $this->read($id);
 				if ($row['reason'] === 'task_interrupted') {
+					if (!empty($row['auto_apply'])) $row['enabled'] = false;
 					$row['reason'] = 'task_stopped';
 					$this->notify($row);
 					$this->write($row);

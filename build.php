@@ -40,6 +40,8 @@ $files[] = 'admin/view/javascript/profiles.js';
 $files[] = 'admin/controller/profile.php';
 $files[] = 'admin/controller/schedule.php';
 $files[] = 'admin/model/module/schedule.php';
+$files[] = 'admin/model/module/schedule_apply.php';
+$files[] = 'admin/model/module/schedule_policy.php';
 $files[] = 'admin/view/javascript/schedule.js';
 $files[] = 'system/schedule.php';
 $files[] = 'system/library/source.php';
@@ -61,7 +63,7 @@ foreach ($kit['files'] as $name => $hash) {
 	}
 	$files[] = $name;
 }
-foreach (['bootstrap', 'csv', 'xlsx', 'import_reader', 'xml_reader_table', 'xml_export'] as $file) {
+foreach (['bootstrap', 'csv', 'xlsx', 'stream_writer', 'import_reader', 'xml_reader_table', 'xml_export'] as $file) {
 	$files[] = "system/library/exchange/$file.php";
 }
 foreach ([$dist, $root . $deps] as $directory) {

@@ -8,7 +8,7 @@ class Profile extends \Opencart\System\Engine\Model {
 	private const TABLE = DB_PREFIX . 'ocn_exchange_profile';
 	private const COMMON = ['store_id','language_id','format','delimiter','decimal','columns'];
 	private const IMPORT = ['mode','encoding','sheet','header','key','mapping', ...Supplier::SETTINGS];
-	private const EXPORT = ['entity','category_id','subcategories','manufacturer_id','status','stock','name','model','sku','ids'];
+	private const EXPORT = ['writer','entity','category_id','subcategories','manufacturer_id','status','stock','name','model','sku','ids'];
 	private const FIELDS = ['supplier_sku','product_id','sku','model','name','price','quantity','status','manufacturer','category',
 		'subtract','stock_status_id','date_modified','export_id','category_id','category_path','parent_id','parent_path', ...DetailFields::EXTRA];
 
@@ -29,11 +29,19 @@ class Profile extends \Opencart\System\Engine\Model {
 
 	public function all(): array {
 		$rows = $this->db->query('SELECT id,name,kind,settings FROM ' . self::TABLE . ' WHERE ' . $this->mine() . ' ORDER BY name,id')->rows;
-		foreach ($rows as &$row) {
+		foreach ($rows as $index => &$row) {
 			$row['id'] = (int)$row['id'];
 			$row['settings'] = json_decode($row['settings'], true, flags: JSON_THROW_ON_ERROR);
+			if (in_array('downloads', $this->fields($row['kind'], $row['settings']), true)
+				&& !$this->user->hasPermission('access', 'catalog/download')) {
+				unset($rows[$index]);
+			}
 		}
-		return $rows;
+		return array_values($rows);
+	}
+
+	private function fields(string $kind, array $settings): array {
+		return $settings[$kind === 'export' ? 'columns' : 'mapping'] ?? [];
 	}
 
 	private function find(int $id): array {
@@ -53,6 +61,7 @@ class Profile extends \Opencart\System\Engine\Model {
 		}
 		$row = $this->find($id);
 		$settings = json_decode($row['settings'], true, flags: JSON_THROW_ON_ERROR);
+		DetailFields::checkAccess($this->user, $this->fields($row['kind'], $settings));
 		if ($row['kind'] !== $kind || ($kind === 'import' && $columns !== $settings['columns'])) {
 			throw new \DomainException('catalog_profile_headers');
 		}
@@ -69,6 +78,7 @@ class Profile extends \Opencart\System\Engine\Model {
 		}
 		$row = $this->find($id);
 		$settings = json_decode($row['settings'], true, flags: JSON_THROW_ON_ERROR);
+		DetailFields::checkAccess($this->user, $this->fields($row['kind'], $settings));
 		if ($row['kind'] !== 'import' || $settings['columns'] !== $columns) {
 			throw new \DomainException('catalog_profile_headers');
 		}
@@ -103,6 +113,7 @@ class Profile extends \Opencart\System\Engine\Model {
 		if (empty($settings['columns']) || ($kind === 'import' && count($settings['columns']) !== count($settings['mapping'] ?? []))) {
 			throw new \DomainException('catalog_profile_invalid');
 		}
+		DetailFields::checkAccess($this->user, $this->fields($kind, $settings));
 		if (Supplier::active($settings)) {
 			foreach (['sku_map', 'category_map'] as $field) {
 				$settings[$field] = trim(str_replace("\r\n", "\n", $settings[$field] ?? ''));

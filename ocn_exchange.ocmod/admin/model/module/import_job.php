@@ -36,6 +36,7 @@ class ImportJob extends \Opencart\System\Engine\Model {
 		'image' => ['image','main image','основное изображение'],
 		'images' => ['images','additional images','дополнительные изображения'],
 		'attributes' => ['attributes','характеристики'],
+		'downloads' => ['downloads','download ids','загрузки','id загрузок'],
 		'manufacturer' => ['manufacturer','производитель'],
 		'meta_title' => ['meta title','мета-тег title'],
 		'meta_description' => ['meta description','мета-тег description'],
@@ -111,6 +112,9 @@ class ImportJob extends \Opencart\System\Engine\Model {
 			'categories' => ['category_path','name','parent_id','parent_path','status','category_id'],
 			default => self::FIELDS['prices']
 		};
+		if ($mode === 'products' && !$this->user->hasPermission('access', 'catalog/download')) {
+			$fields = array_values(array_diff($fields, ['downloads']));
+		}
 		$header = array_map(fn($field) => $this->language->get('column_' . $field), $fields);
 		$format = $data['format'] ?? 'xlsx';
 		if ($format === 'xml' || $format === 'yml') {
@@ -128,11 +132,19 @@ class ImportJob extends \Opencart\System\Engine\Model {
 		$format = $format === 'csv' ? 'csv' : 'xlsx';
 		$mime = $format === 'csv' ? 'text/csv; charset=utf-8' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 		require_once DIR_EXTENSION . 'ocn_exchange/system/library/exchange/bootstrap.php';
-		$writer = $format === 'csv' ? new Csv() : new \Ocn\Exchange\Xlsx();
+		$writer = $format === 'csv' ? new Csv() : new \Ocn\Exchange\StreamWriter();
 		header('Content-Type: ' . $mime);
 		header('Content-Disposition: attachment; filename="template-' . $mode . '.' . $format . '"');
 		header('Cache-Control: private, no-store');
-		$writer->write('php://output', [], [], $header);
+		if ($format === 'xlsx' && $mode === 'products' && ($data['book'] ?? '') === '1') {
+			$prices = array_map(fn($key) => $this->language->get('column_' . $key), self::FIELDS['prices']);
+			$writer->writeSheets('php://output', [
+				['name'=>'Products', 'header'=>$header, 'types'=>[], 'rows'=>[]],
+				['name'=>'Prices', 'header'=>$prices, 'types'=>[], 'rows'=>[]]
+			]);
+		} else {
+			$writer->write('php://output', [], [], $header);
+		}
 	}
 
 	public function upload(array $file, array $data, array $settings): array {
@@ -227,6 +239,9 @@ class ImportJob extends \Opencart\System\Engine\Model {
 		// beta.1 jobs only compared prices and quantities. Preserve stored JSON for pending confirmations.
 		$job['config'] = json_decode($job['config'], true, flags: JSON_THROW_ON_ERROR) + ['mode' => 'prices', 'profile' => ''];
 		$this->mode($job['config']['mode']);
+		if ($job['phase'] !== 'preview') {
+			DetailFields::checkAccess($this->user, $job['config']['mapping'] ?? []);
+		}
 		return $job;
 	}
 
@@ -313,6 +328,9 @@ class ImportJob extends \Opencart\System\Engine\Model {
 		$supplier = $mode === 'products' && Supplier::active($data);
 		$mapping = array_map(function($column) use ($mode, $supplier) {
 			$field = $this->guess($column, $supplier);
+			if ($field === 'downloads' && !$this->user->hasPermission('access', 'catalog/download')) {
+				return '';
+			}
 			return in_array($field, self::FIELDS[$mode], true) ? $field : '';
 		}, $columns);
 		$info = $this->db->query("SELECT COUNT(*) AS total,MAX(width) AS widest FROM $p WHERE $where AND line>$header")->row;
@@ -365,6 +383,7 @@ class ImportJob extends \Opencart\System\Engine\Model {
 			(!isset($used[$key]) || !array_intersect(['price','quantity','status','name','category', ...DetailFields::ALL], array_keys($used)))) {
 			throw new \DomainException('catalog_mapping');
 		}
+		DetailFields::checkAccess($this->user, $mapping);
 		if (isset($used['category']) && !$this->user->hasPermission('access', 'catalog/category')) {
 			throw new \DomainException('error_permission');
 		}
@@ -617,11 +636,7 @@ class ImportJob extends \Opencart\System\Engine\Model {
 				throw new \DomainException('error_import_job');
 			}
 			$mode = $this->mode($job['config']['mode']);
-			if ($mode === 'products' && Supplier::active($data)) {
-			$mode = 'supplier';
-		}
-		$fields = match ($mode) {
-			'supplier' => ['supplier_sku', 'supplier_price', 'quantity', 'supplier_category'],
+			$fields = match ($mode) {
 				'categories' => ['name','category_path','status'],
 				'products' => DetailFields::REPORT,
 				default => ['price','quantity']

@@ -41,7 +41,8 @@ class ExportJob extends \Opencart\System\Engine\Model {
 	}
 
 	public function start(array $settings, array $config): array {
-		if ($config['options']['format'] === 'xlsx' && ($config['total'] + 1) * count($config['options']['header']) > self::XLSX_CELLS) {
+		DetailFields::checkAccess($this->user, array_keys($config['options']['header']));
+		if ($config['options']['format'] === 'xlsx' && ($config['total'] + 1) * count($config['options']['header']) > (($config['options']['writer'] ?? 'auto') === 'simple' ? self::XLSX_CELLS : 1000128)) {
 			throw new \DomainException('error_xlsx_limit');
 		}
 		$p = DB_PREFIX . 'ocn_exchange_';
@@ -72,6 +73,7 @@ class ExportJob extends \Opencart\System\Engine\Model {
 		}
 		$row['config'] = json_decode($row['config'], true, flags: JSON_THROW_ON_ERROR);
 		$row['config']['filters']['entity'] ??= 'products';
+		DetailFields::checkAccess($this->user, array_keys($row['config']['options']['header']));
 		$categories = $row['config']['filters']['entity'] === 'categories'
 			|| !empty($row['config']['filters']['category_id']) || isset($row['config']['options']['header']['category']);
 		if ($categories && !$this->user->hasPermission('access', 'catalog/category')) {
@@ -185,14 +187,20 @@ class ExportJob extends \Opencart\System\Engine\Model {
 		} else {
 			$chunk = json_encode($data, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
 			$bytes = $this->db->query("SELECT SUM(OCTET_LENGTH(payload)) AS bytes FROM {$p}part WHERE job='$id'")->row['bytes'];
-			if ((int)$bytes + strlen($chunk) > self::XLSX_BYTES) {
+			$size = (int)$bytes + strlen($chunk);
+			$writer = $options['writer'] ?? 'auto';
+			if ($size > ($writer === 'simple' ? self::XLSX_BYTES : 33554432)) {
 				throw new \DomainException('error_xlsx_limit');
 			}
 			$this->part($id, $seq, $chunk);
 			if ($job['ready']) {
+				$options['stream'] = $writer === 'stream' || ($writer === 'auto' && ($size > self::XLSX_BYTES
+					|| ($config['total'] + 1) * count($options['header']) > self::XLSX_CELLS || $config['template']));
 				$file = $this->render($options, $this->cells($id), true);
 				$this->db->query("DELETE FROM {$p}part WHERE job='$id'");
-				$this->part($id, 0, $file);
+				for ($offset = 0; $offset < strlen($file); $offset += 524288) {
+					$this->part($id, intdiv($offset, 524288), substr($file, $offset, 524288));
+				}
 			}
 		}
 		$this->db->query("UPDATE {$p}export SET processed=" . $job['processed'] . ', ready=' . $job['ready'] .
@@ -224,6 +232,29 @@ class ExportJob extends \Opencart\System\Engine\Model {
 		$types = array_map(static fn($key) => match ($key) {
 			'price' => 'decimal', 'quantity' => 'stock', 'product_id' => 'integer', default => 'text'
 		}, array_keys($options['header']));
+		if (!empty($options['stream'])) {
+			$path = tempnam(sys_get_temp_dir(), 'ocnx');
+			if (!$path) {
+				throw new \DomainException('error_export_job');
+			}
+			try {
+				(new \Ocn\Exchange\StreamWriter())->write($path, $types, $data, array_values($options['header']));
+				clearstatcache(true, $path);
+				$size = filesize($path);
+				if (!$size || $size > 8388608) {
+					throw new \DomainException('error_xlsx_limit');
+				}
+				$content = file_get_contents($path);
+				if ($content === false || strlen($content) !== $size) {
+					throw new \DomainException('error_export_job');
+				}
+				return $content;
+			} finally {
+				if (is_file($path)) {
+					unlink($path);
+				}
+			}
+		}
 		$writer = $options['format'] === 'xlsx' ? new Xlsx() :
 			new Csv($options['delimiter'] === 'tab' ? "\t" : $options['delimiter'], 'UTF-8', $options['decimal']);
 		return $writer->render($types, $data, $first ? array_values($options['header']) : []);

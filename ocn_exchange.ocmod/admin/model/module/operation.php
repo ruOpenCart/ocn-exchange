@@ -58,7 +58,8 @@ class Operation extends \Opencart\System\Engine\Model {
 			}
 			$extra = $mode === 'categories'
 				? ['category','category_path','category_description','category_to_store','seo_url']
-				: ['product_description','product_code','product_to_store','product_to_category','product_image','product_attribute','seo_url','product_option_value','product_discount'];
+				: ['product_description','product_code','product_to_store','product_to_category','product_image','product_attribute',
+					'download','product_to_download','seo_url','product_option_value','product_discount'];
 			foreach ([...$extra, 'ocn_exchange_mutex'] as $table) {
 				$tables[] = DB_PREFIX . $table;
 			}
@@ -138,6 +139,43 @@ class Operation extends \Opencart\System\Engine\Model {
 			$this->db->query('ROLLBACK');
 			throw $e;
 		}
+		$this->afterCommit($response, $changed);
+		return $response;
+	}
+
+	/** Only the scheduler calls this. A failed batch must leave the preview unconfirmed. */
+	public function automatic(string $operation, string $token, int $count, int $days, callable $guard): array {
+		$id = $this->id($operation);
+		if ($count < 1 || $count > self::BATCH || $days < 1 || $days > 365) throw new \DomainException('auto_limit');
+		$this->load->model('extension/ocn_exchange/module/change');
+		$this->db->query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+		$this->db->query('START TRANSACTION');
+		try {
+			$row = $this->owned($id, true);
+			if ($row['state'] !== 'preview' || $row['mode'] !== 'products' || $row['kind'] !== 'apply'
+				|| $row['excluded'] || $row['processed'] || $row['new_count'] || (int)$row['total'] !== $count) {
+				throw new \DomainException('auto_conflict');
+			}
+			$this->engine($row['mode']);
+			$journal = $this->db->query('SELECT payload FROM ' . self::LOG .
+				" WHERE operation='$id' AND status='pending' FOR UPDATE")->rows;
+			if (count($journal) !== $count) throw new \DomainException('auto_conflict');
+			$guard($journal);
+			$this->confirm($row, ['token'=>$token, 'confirm'=>'1'], $days);
+			$changed = $this->writePage($row);
+			$response = $this->describe($this->owned($id, true));
+			if ($response['state'] !== 'done' || $response['applied'] !== $count || $response['processed'] !== $count
+				|| count($changed) !== $count) throw new \DomainException('auto_conflict');
+			$this->db->query('COMMIT');
+		} catch (\Throwable $e) {
+			$this->db->query('ROLLBACK');
+			throw $e;
+		}
+		$this->afterCommit($response, $changed);
+		return $response;
+	}
+
+	private function afterCommit(array $response, array $changed): void {
 		if ($changed) {
 			try {
 				$this->cache->delete('product');
@@ -153,7 +191,6 @@ class Operation extends \Opencart\System\Engine\Model {
 				$this->log->write('OCN Exchange: post-commit callback failed ' . get_class($error));
 			}
 		}
-		return $response;
 	}
 
 	private function source(string $id, bool $rollback): array {
@@ -476,6 +513,9 @@ class Operation extends \Opencart\System\Engine\Model {
 			'products' => DetailFields::REPORT,
 			default => ['price','quantity']
 		};
+		if ($mode === 'products' && !$this->user->hasPermission('access', 'catalog/download')) {
+			$fields = array_values(array_diff($fields, ['downloads']));
+		}
 		$header = [$this->language->get('text_import_row'), $this->language->get($mode === 'categories' ? 'column_category_id' : 'column_product_id')];
 		foreach ($fields as $field) {
 			foreach (['before','after'] as $phase) {

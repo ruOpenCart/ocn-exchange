@@ -114,6 +114,7 @@
     });
 
     function updateFormat() {
+        form.querySelector('[data-xlsx]').hidden = form.elements.format.value !== 'xlsx';
         form.querySelector('[data-xml]').hidden = !['xml', 'yml'].includes(form.elements.format.value);
         for (const element of form.querySelectorAll('[data-csv]')) {
             element.hidden = form.elements.format.value !== 'csv';
@@ -128,7 +129,7 @@
     });
 
     form.addEventListener('profile-load', event => {
-        const config = event.detail.config;
+        const config = {writer: 'auto', ...event.detail.config};
         const inputs = options.querySelectorAll('select, input[name]:not([name="columns[]"])');
         const list = lists[config.entity];
         if (!list || !Array.isArray(config.columns)) return;

@@ -104,7 +104,7 @@ class Exchange extends \Opencart\System\Engine\Model {
 		$lib = DIR_EXTENSION . 'ocn_exchange/system/library/';
 		$kit = json_decode((string)@file_get_contents($lib . 'kit/kit.json'), true);
 		$add('kit', $kit['version'] ?? '—', ($kit['package'] ?? '') === 'ocn_exchange' ? 'ok' : 'error');
-		$extensions = ['mbstring', 'iconv', 'zip', 'libxml', 'SimpleXML', 'xmlreader', 'zlib'];
+		$extensions = ['mbstring', 'iconv', 'zip', 'libxml', 'SimpleXML', 'xmlreader', 'xmlwriter', 'zlib'];
 		$missing = array_filter($extensions, static fn($ext) => !extension_loaded($ext));
 		$add('extensions', implode(', ', $missing ?: $extensions), $missing ? 'error' : 'ok');
 
