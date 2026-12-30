@@ -15,16 +15,20 @@ final class Source {
 		self::endpoint($url, $secret, $pin);
 	}
 
-	private static function endpoint(string $url, string $secret, string $pin): array {
+	private static function endpoint(string $url, string $secret, string $pin, bool $image = false): array {
 		// A closed grammar avoids differences between PHP and cURL URL parsing.
 		if (strlen($url) > 2048 || !preg_match(
-			'~\A(https|sftp)://(\[[a-fA-F0-9:.]+\]|[a-zA-Z0-9.-]+)(?::([0-9]+))?(/(?:[a-zA-Z0-9._/-]|%[a-fA-F0-9]{2})+\.(?i:csv|xlsx|xml|yml))\z~',
+			'~\A(https|sftp)://(\[[a-fA-F0-9:.]+\]|[a-zA-Z0-9.-]+)(?::([0-9]+))?(/(?:[a-zA-Z0-9._/-]|%[a-fA-F0-9]{2})+\.(?i:'
+				. ($image ? 'jpe?g|png|webp' : 'csv|xlsx|xml|yml|json') . '))\z~',
 			$url, $parts
 		)) {
 			throw new RuntimeException('source_invalid');
 		}
 		[, $scheme, $host, $port, $path] = $parts;
 		$ssh = $scheme === 'sftp';
+		if ($image && $ssh) {
+			throw new RuntimeException('source_invalid');
+		}
 		$expected = $ssh ? 22 : 443;
 		$decoded = rawurldecode($path);
 		if (($port !== '' && $port !== (string)$expected) || !preg_match('//u', $decoded)
@@ -105,7 +109,17 @@ final class Source {
 	}
 
 	public static function fetch(string $url, string $secret, string $pin, string $destination): void {
-		[$scheme, $host, $port, $path, $pin] = self::endpoint($url, $secret, $pin);
+		self::transfer($url, $secret, $pin, $destination);
+	}
+
+	public static function image(string $url): string {
+		return self::transfer($url, '', '', null);
+	}
+
+	private static function transfer(string $url, string $secret, string $pin, ?string $destination): string {
+		$image = $destination === null;
+		$limit = $image ? 4194304 : self::LIMIT;
+		[$scheme, $host, $port, $path, $pin] = self::endpoint($url, $secret, $pin, $image);
 		$ssh = $scheme === 'sftp';
 		$version = function_exists('curl_version') ? curl_version() : [];
 		if (!in_array($scheme, $version['protocols'] ?? [], true) || !function_exists('dns_get_record')
@@ -139,7 +153,7 @@ final class Source {
 			$options[CURLOPT_PROTOCOLS] = $ssh ? CURLPROTO_SFTP : CURLPROTO_HTTPS;
 		}
 		$options += self::resolve($host, $port);
-		$stream = @fopen($destination, 'xb');
+		$stream = $image ? fopen('php://memory', 'w+b') : @fopen($destination, 'xb');
 		if (!$stream) {
 			throw new RuntimeException('source_failed');
 		}
@@ -155,11 +169,11 @@ final class Source {
 				CURLOPT_FRESH_CONNECT => true,
 				CURLOPT_FORBID_REUSE => true,
 				CURLOPT_CONNECTTIMEOUT => 8,
-				CURLOPT_TIMEOUT => 60,
-				CURLOPT_MAXFILESIZE => self::LIMIT,
-				CURLOPT_WRITEFUNCTION => static function ($handle, string $chunk) use ($stream, &$bytes, &$error): int {
+				CURLOPT_TIMEOUT => $image ? 10 : 60,
+				CURLOPT_MAXFILESIZE => $limit,
+				CURLOPT_WRITEFUNCTION => static function ($handle, string $chunk) use ($stream, &$bytes, &$error, $limit): int {
 					$length = strlen($chunk);
-					if ($bytes + $length > self::LIMIT) {
+					if ($bytes + $length > $limit) {
 						$error = 'source_size';
 						return 0;
 					}
@@ -180,16 +194,20 @@ final class Source {
 				} elseif ($status === 401 || $status === 403 || curl_errno($curl) === self::LOGIN_DENIED) {
 					$error = 'source_auth';
 				} elseif ($result === true && ($ssh || $status === 200) && $bytes > 0 && @fflush($stream)) {
-					$success = true;
+					$data = $image ? stream_get_contents($stream, -1, 0) : '';
+					$success = !$image || ($data !== false && strlen($data) === $bytes);
 				}
 			}
 		} catch (Throwable) {
 			// Never expose backend messages, credentials or the remote path.
 		} finally {
 			if (!@fclose($stream) || !$success) {
-				@unlink($destination);
+				if (!$image) {
+					@unlink($destination);
+				}
 				throw new RuntimeException($error);
 			}
 		}
+		return $data;
 	}
 }

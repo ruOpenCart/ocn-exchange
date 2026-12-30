@@ -25,16 +25,20 @@ namespace {
 	}
 
 	define('DB_PREFIX', 'test_');
-	define('DIR_STORAGE', sys_get_temp_dir() . '/ocn-flow-' . bin2hex(random_bytes(8)) . '/');
+	$temp = PHP_OS_FAMILY === 'Windows' ? __DIR__ : sys_get_temp_dir();
+	define('DIR_STORAGE', $temp . '/ocn-flow-' . bin2hex(random_bytes(8)) . '/');
 	define('DIR_EXTENSION', DIR_STORAGE);
 	$root = __DIR__ . '/../ocn_exchange.ocmod/';
 	$lib = DIR_EXTENSION . 'ocn_exchange/system/library/';
 	$flows = DIR_STORAGE . 'ocn_exchange/flows/';
 	$tasks = DIR_STORAGE . 'ocn_exchange/schedules/';
+	$channel = DIR_EXTENSION . 'ocn_notifications/system/library/';
 	mkdir($lib . 'exchange', 0700, true);
 	try {
 		copy($root . 'system/library/source.php', $lib . 'source.php');
-		copy($root . 'system/library/exchange/flow.php', $lib . 'exchange/flow.php');
+		foreach (['flow','flow_blocks','flow_merge'] as $file) {
+			copy($root . "system/library/exchange/$file.php", $lib . "exchange/$file.php");
+		}
 		require $root . 'admin/model/module/flow_store.php';
 		require $root . 'admin/model/module/schedule.php';
 		$registry = new class {
@@ -123,6 +127,72 @@ namespace {
 		$other['graph']['nodes'][1]['config']['mode'] = 'prices';
 		$version = $store->manage('save', $other + $version)['flow'];
 		fails('flow_schedule', fn()=>$store->manage('schedule', $version + $task));
+		$sources = ['a'=>['url'=>'https://example.org/a.csv','secret'=>'PRIVATE'],
+			'c'=>['url'=>'sftp://example.org/b.csv','secret'=>'PRIVATE','pin'=>str_repeat('A',43)]];
+		$multi = $version + ['interval'=>60, 'min_rows'=>2, 'sources'=>$sources];
+		fails('source_blocked', fn()=>$store->manage('schedule', array_replace_recursive($multi,
+			['sources'=>['c'=>['url'=>'https://127.0.0.1/test.csv']]])));
+		fails('task_notification', fn()=>$store->manage('schedule', $multi + ['notify'=>'1']));
+		$version = $store->manage('schedule', $multi)['flow'];
+		check(count($version['schedule']['sources']) === 2 && !str_contains(json_encode($version), 'PRIVATE'), 'redaction');
+		$version = $store->manage('enqueue', $version)['flow'];
+		fails('task_busy', fn()=>$store->manage('enqueue', $version));
+		$version = $store->manage('pause', $version)['flow'];
+		check($worker->worker('', true) === 0 && $version['schedule']['state'] === 'paused', 'pause');
+		$version = $store->manage('resume', $version)['flow'];
+		// Pause while the CLI worker is active. The first download must never start.
+		check($store->worker('', function (int $owner) use ($store, &$version) {
+			$running = $store->manage('load', $version)['flow'];
+			check($running['schedule']['state'] === 'running' && $running['schedule']['progress'] > 0, 'live progress');
+			fails('task_busy', fn()=>$store->manage('unschedule', $version));
+			$version = $store->manage('pause', $version)['flow'];
+		}, true) === 0, 'checkpoint pause');
+		check(!$store->manage('runs', $version)['runs'], 'pause without failure');
+		$version = $store->manage('resume', $version)['flow'];
+		check($version['schedule']['state'] === 'queued' && $worker->worker('', true) === 1, 'queue');
+		$registry->user = $user;
+		check($store->manage('runs', $version)['analytics']['errors'] === 1, 'analytics');
+		$version = $store->manage('resume', $version)['flow'];
+		$file = $flows . $version['id'] . '.json';
+		$interrupted = json_decode(file_get_contents($file), true, flags: JSON_THROW_ON_ERROR);
+		$interrupted['schedule']['running'] = true;
+		$interrupted['schedule']['state'] = 'running';
+		file_put_contents($file, json_encode($interrupted, JSON_THROW_ON_ERROR));
+		check($worker->worker('', true) === 1 && $registry->user === $user, 'no replay');
+		check($store->manage('runs', $version)['runs'][0]['reason'] === 'task_interrupted', 'crash recovery');
+		// Exercise the Notifications contract without an installed channel or a network request.
+		mkdir($channel, 0700, true);
+		file_put_contents($channel . 'queue.php', <<<'PHP'
+<?php
+namespace Opencart\System\Library\Extension\OcnNotifications;
+final class Queue {
+	public static string $revision = 'same';
+	public function settings(int $store): array {
+		return ['enabled'=>true,'chat'=>'manager','locale'=>'en-gb','revision'=>self::$revision,'identity_hash'=>'bound'];
+	}
+}
+final class Telegram {
+	public static array $messages = [];
+	public function identity(int $store, string $chat): string { return 'bound'; }
+	public function send(int $store, string $chat, string $identity, string $text): array {
+		self::$messages[] = $text;
+		return ['accepted', 0];
+	}
+}
+PHP);
+		$version = $store->manage('schedule', ['revision'=>$version['revision'],'notify'=>'1'] + $multi)['flow'];
+		$current = json_decode(file_get_contents($file), true, flags: JSON_THROW_ON_ERROR);
+		$notify = new ReflectionMethod($store, 'notifyFlow');
+		$notify->invoke($store, $current, ['mode'=>'prices'], $current['runs'][0]);
+		$messages = \Opencart\System\Library\Extension\OcnNotifications\Telegram::$messages;
+		check(count($messages) === 1 && !str_contains($messages[0], 'PRIVATE') && !str_contains($messages[0], 'example.org'), 'notification privacy');
+		check($store->manage('runs', $version)['runs'][0]['notification'] === 'accepted', 'notification status');
+		$current = json_decode(file_get_contents($file), true, flags: JSON_THROW_ON_ERROR);
+		\Opencart\System\Library\Extension\OcnNotifications\Queue::$revision = 'changed';
+		$notify->invoke($store, $current, ['mode'=>'prices'], $current['runs'][0]);
+		check(count(\Opencart\System\Library\Extension\OcnNotifications\Telegram::$messages) === 1, 'notification binding');
+		$version = $store->manage('unschedule', $version)['flow'];
+		check($store->manage('validate', $new)['valid'], 'validate');
 		for ($i = 0; $i < 20; $i++) {
 			$version = $store->manage('save', $new + $version)['flow'];
 		}
@@ -141,7 +211,7 @@ namespace {
 		check(glob($flows . 'work/*.tmp') === [$flows . 'work/keep.tmp'], 'selective cleanup');
 		echo "Flow storage OK\n";
 	} finally {
-		foreach ([$flows . 'work/',$flows,$tasks,$lib . 'exchange/',$lib,DIR_STORAGE . 'ocn_exchange/system/',DIR_STORAGE . 'ocn_exchange/',DIR_STORAGE] as $dir) {
+		foreach ([$channel,dirname($channel),dirname($channel,2),$flows . 'work/',$flows,$tasks,$lib . 'exchange/',$lib,DIR_STORAGE . 'ocn_exchange/system/',DIR_STORAGE . 'ocn_exchange/',DIR_STORAGE] as $dir) {
 			if (!is_dir($dir)) continue;
 			foreach (glob($dir . '*') as $path) {
 				if (is_file($path)) unlink($path);

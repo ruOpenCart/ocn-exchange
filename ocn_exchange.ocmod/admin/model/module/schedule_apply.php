@@ -56,7 +56,8 @@ trait ScheduleApply {
 			function (array $journal) use ($row, $limits): void {
 				$this->guard($row, true);
 				foreach ($journal as $item) {
-					SchedulePolicy::check(json_decode($item['payload'], true, flags: JSON_THROW_ON_ERROR), $limits);
+					$payload = json_decode($item['payload'], true, flags: JSON_THROW_ON_ERROR);
+					SchedulePolicy::check($payload, $limits, !empty($row['protect_stock']));
 				}
 			});
 		$row['operation'] = $result['operation'];

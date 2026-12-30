@@ -86,7 +86,7 @@ same([
 	['sku' => 'X', 'price' => '12.1', 'quantity' => 1, 'label' => 'X:12.1'],
 	['sku' => 'Z', 'price' => '1', 'quantity' => 2]
 ], iterator_to_array($flow->run(['src' => $input], 1)));
-same(['count' => 3, 'rows' => [$input[0]]], $flow->trace()['src']);
+same(['count' => 3, 'rows' => [$input[0]], 'origins'=>['src:1']], $flow->trace()['src']);
 same(2, $flow->trace()['filter']['count']);
 same(1, $flow->trace()['text']['count']);
 same('', $flow->errorNode());
@@ -128,7 +128,14 @@ $sources = ['other' => [$second, $third], 'src' => [$first]];
 same([$second, $third], iterator_to_array((new Flow($combined))->run($sources)));
 $combined['nodes'][1]['config']['mode'] = 'first';
 same([$first, $third], iterator_to_array((new Flow($combined))->run($sources)));
-fails('flow_limit', fn() => iterator_to_array((new Flow(chain($map, $merge)))->run(['src' => rows(10001)])));
+same(10001, iterator_count((new Flow(chain($map, $merge)))->run(['src' => rows(10001)])));
+same('0.3333', calculate('1', 'div', '3'));
+fails('flow_value', fn()=>calculate('1','div','0'));
+$complex = new Flow(chain(formula('sub','@fee'),node('currency','currency',['field'=>'price','from'=>'EUR','to'=>'RUB']),
+	node('dict','dictionary',['field'=>'name','entries'=>'A=Example','missing'=>'error']),
+	node('plugin','plugin',['field'=>'name','block'=>'ocn_spaces'])), ['EUR'=>'0.9','RUB'=>'90']);
+same([['price'=>'150','fee'=>'1','name'=>'Example']],iterator_to_array($complex->run(['src'=>[['price'=>'2.5','fee'=>'1','name'=>'A']]])));
+fails('flow_plugin',fn()=>new Flow(chain(node('plugin','plugin',['field'=>'name','block'=>'unknown']))));
 fails('flow_duplicate', fn() => new Flow(chain($map, $map)));
 fails('flow_duplicate', fn() => new Flow(chain(node('map', 'map', ['fields' => ['a' => 'x', 'b' => 'x']]))));
 fails('flow_graph', fn() => new Flow(chain($branch)));

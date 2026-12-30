@@ -10,7 +10,8 @@ if (PHP_SAPI !== 'cli') {
 
 ini_set('display_errors', '0');
 try {
-	if ($argc > 2 || ($argc === 2 && !preg_match('/^--run=([a-f0-9]{32})$/D', $argv[1], $match))) {
+	$queued = ($argv[1] ?? '') === '--queue';
+	if ($argc > 2 || ($argc === 2 && !$queued && !preg_match('/^--run=([a-f0-9]{32})$/D', $argv[1], $match))) {
 		throw new InvalidArgumentException();
 	}
 	require dirname(__DIR__, 3) . '/config.php';
@@ -41,7 +42,7 @@ try {
 		$language->load('extension/ocn_exchange/module/' . $name);
 	}
 	$registry->set('language', $language);
-	exit((new Schedule($registry))->worker($match[1] ?? ''));
+	exit((new Schedule($registry))->worker($match[1] ?? '', $queued));
 } catch (Throwable $e) {
 	$busy = $e->getMessage() === 'task_busy';
 	fwrite(STDERR, $busy ? "task_busy\n" : "task_failed\n");

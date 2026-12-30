@@ -49,7 +49,7 @@ trait FlowActions {
 				}
 				require_once DIR_EXTENSION . 'ocn_exchange/admin/model/module/flow_runner.php';
 				$runner = new FlowRunner($this->registry);
-				$result = $runner->run($graph, $files, $settings, $data['sample'] ?? 10, $full);
+				$result = $runner->run($graph, $files, $settings, $data['sample'] ?? 10, $full, ($data['confirm_images'] ?? '') === '1');
 				try {
 					if (isset($current)) $store->record($data['id'], $current['revision'], $result);
 					if (isset($result['download'])) {
@@ -65,6 +65,9 @@ trait FlowActions {
 			}
 			$json = json_encode($result, JSON_THROW_ON_ERROR);
 		} catch (\Throwable $error) {
+			if (!$error instanceof \DomainException) {
+				$this->log->write('OCN Exchange flow failure ' . get_class($error) . ' ' . basename($error->getFile()) . ':' . $error->getLine());
+			}
 			$key = $error instanceof \DomainException ? $error->getMessage() : 'flow_input';
 			$message = $this->language->get($key);
 			$json = json_encode(['error'=>$message !== $key ? $message : $this->language->get('flow_input'), 'node'=>isset($runner) ? $runner->errorNode() : '']);

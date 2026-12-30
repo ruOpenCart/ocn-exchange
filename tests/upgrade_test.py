@@ -24,7 +24,7 @@ def prefix(sql):
 def seed(sql, p, first, marker, count=COUNT):
     # The stock demo catalog may have been removed. Generate independent products
     # without cloning a real product or assuming a particular default language.
-    numbers = ('SELECT seq-1 AS n FROM seq_1_to_10000' if count == 10000 else
+    numbers = (f'SELECT seq-1 AS n FROM seq_1_to_{count}' if count in (10000,40000,50000,100000) else
                ' UNION ALL '.join(f'SELECT {i} AS n' for i in range(count)))
     expressions = {
         'product_id': f'{first}+n', 'model': f"CONCAT('{marker}',n)",

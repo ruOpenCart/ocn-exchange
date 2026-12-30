@@ -6,12 +6,15 @@ namespace Ocn\Exchange;
 use DomainException;
 use Generator;
 
+require_once __DIR__ . '/flow_blocks.php';
+require_once __DIR__ . '/flow_merge.php';
+
 /** Rows follow one path. Only merges wait for the end of their inputs. */
 final class Flow {
 	private const MAX = 999999999999999; // DECIMAL(15,4)
 	private const SCALE = 10000;
 	private const CELL = 32767;
-	private const MERGE_KEYS = 10000;
+	private string $origin = '';
 	private array $nodes = [];
 	private array $next = [];
 	private array $sources = [];
@@ -19,7 +22,7 @@ final class Flow {
 	private array $trace = [];
 	private string $current = '';
 
-	public function __construct(array $graph) {
+	public function __construct(array $graph, private array $rates = []) {
 		foreach (['nodes', 'edges'] as $part) {
 			if (!is_array($graph[$part] ?? null) || !array_is_list($graph[$part])) {
 				throw new DomainException('flow_graph');
@@ -102,7 +105,7 @@ final class Flow {
 			'source', 'output', 'map' => [],
 			'merge' => ['key', 'field'],
 			'concat' => ['field', 'left', 'right'],
-			'filter', 'condition', 'replace', 'formula' => ['field'],
+			'filter', 'condition', 'replace', 'formula', 'plugin', 'text', 'currency', 'dictionary' => ['field'],
 			default => throw new DomainException('flow_graph')
 		};
 		foreach ($fields as $name) {
@@ -145,15 +148,66 @@ final class Flow {
 				$c['value'] = $this->units($c['value']);
 			}
 		}
+		if ($type === 'text' && !in_array($c['op'] ?? '', ['trim','upper','lower'], true)) throw new DomainException('flow_value');
+		if ($type === 'plugin') $c['handler'] = FlowBlocks::handler($c['block'] ?? '');
+		if ($type === 'dictionary') {
+			if (!in_array($c['missing'] ?? '', ['keep','error'], true) || !is_string($c['entries'] ?? null)
+				|| strlen($c['entries']) > self::CELL) throw new DomainException('flow_value');
+			$c['lookup'] = [];
+			foreach (explode("\n", trim($c['entries'])) as $line) {
+				$pair = array_map('trim', explode('=', $line, 2));
+				if (count($pair) !== 2 || $pair[0] === '' || isset($c['lookup'][$pair[0]])) throw new DomainException('flow_value');
+				$c['lookup'][$pair[0]] = $pair[1];
+			}
+		}
+		if ($type === 'currency') {
+			$from = $c['from'] ?? '';
+			$to = $c['to'] ?? '';
+			if ($from === '' && $to === '') {
+				$c['num'] = $this->rate($c['value'] ?? '');
+				$c['den'] = 100000000;
+			} elseif ($this->rates) {
+				$c['num'] = $this->rate($this->rates[$to] ?? '');
+				$c['den'] = $this->rate($this->rates[$from] ?? '');
+			} elseif (!preg_match('/^[A-Z]{3}$/D', $from) || !preg_match('/^[A-Z]{3}$/D', $to)) {
+				throw new DomainException('flow_value');
+			} else {
+				$c['num'] = $c['den'] = 0;
+			}
+		}
 		if ($type === 'formula') {
+			unset($c['operand']);
+			if (str_starts_with($c['value'], '@') && in_array($c['op'] ?? '', ['mul','div','sub','add','percent','set'], true)) {
+				$c['operand'] = substr($c['value'], 1);
+				$this->field($c['operand']);
+				return $c;
+			}
 			$c['value'] = match ($c['op'] ?? null) {
 				'round' => preg_match('/^[0-4]$/D', $c['value']) ? 10 ** (4 - (int)$c['value']) : throw new DomainException('flow_value'),
 				'ending' => preg_match('/^[0-9]{1,4}$/D', $c['value']) ? $c['value'] : throw new DomainException('flow_value'),
-				'mul', 'add', 'percent', 'set' => $this->units($c['value']),
+				'mul', 'div', 'sub', 'add', 'percent', 'set' => $this->units($c['value']),
 				default => throw new DomainException('flow_value')
 			};
 		}
 		return $c;
+	}
+
+	private function rate(string $rate): int {
+		if (!preg_match('/^([0-9]{1,8})(?:[.,]([0-9]{1,8}))?$/D', $rate, $m)) throw new DomainException('flow_value');
+		return (int)($m[1] . str_pad($m[2] ?? '', 8, '0')) ?: throw new DomainException('flow_value');
+	}
+
+	// Long division keeps the intermediate product below PHP_INT_MAX.
+	private function ratio(int $amount, int $num, int $den): int {
+		if (!$den || PHP_INT_SIZE < 8) throw new DomainException('flow_value');
+		$q = $r = 0;
+		foreach (str_split((string)abs($amount)) as $digit) {
+			$r = $r * 10 + (int)$digit * $num;
+			$q = $q * 10 + intdiv($r, abs($den));
+			if ($q > self::MAX) throw new DomainException('flow_value');
+			$r %= abs($den);
+		}
+		return ($q + (int)($r * 2 >= abs($den))) * (($amount < 0) !== ($den < 0) ? -1 : 1);
 	}
 
 	private function units(string $value): int {
@@ -166,6 +220,10 @@ final class Flow {
 	private function formula(int $amount, string $op, int|string $value): string {
 		if ($op === 'set') {
 			$result = $value;
+		} elseif ($op === 'div') {
+			$result = $this->ratio($amount, self::SCALE, $value);
+		} elseif ($op === 'sub') {
+			$result = $amount - $value;
 		} elseif ($op === 'add') {
 			$result = $amount + $value;
 		} elseif ($op === 'ending') {
@@ -227,6 +285,12 @@ final class Flow {
 			return $mapped;
 		}
 		$field = $c['field'];
+		if ($type === 'plugin') {
+			$result = ($c['handler'])($row, $field);
+			$this->checkRow($result);
+			return $result;
+		}
+		if ($type === 'formula' && isset($c['operand'])) $c['value'] = $this->units((string)($row[$c['operand']] ?? throw new DomainException('flow_field')));
 		if ($type === 'concat') {
 			if (!isset($row[$c['left']], $row[$c['right']])) {
 				throw new DomainException('flow_field');
@@ -238,6 +302,16 @@ final class Flow {
 			$text = (string)($row[$field] ?? throw new DomainException('flow_field'));
 			if ($type === 'formula') {
 				$text = $this->formula($this->units($text), $c['op'], $c['value']);
+			} elseif ($type === 'currency') {
+				$text = $this->formula(0, 'set', $this->ratio($this->units($text), $c['num'], $c['den']));
+			} elseif ($type === 'dictionary') {
+				$text = $c['lookup'][$text] ?? ($c['missing'] === 'keep' ? $text : throw new DomainException('flow_value'));
+			} elseif ($type === 'text') {
+				$text = match ($c['op']) {
+					'lower' => mb_strtolower($text, 'UTF-8'),
+					'upper' => mb_strtoupper($text, 'UTF-8'),
+					'trim' => trim($text)
+				};
 			} else {
 				$growth = strlen($c['value']) - strlen($c['find']);
 				if ($growth > 0 && strlen($text) + $growth * substr_count($text, $c['find']) > self::CELL) {
@@ -253,18 +327,13 @@ final class Flow {
 		return $row;
 	}
 
-	private function collect(array &$groups, array $row, array $c): void {
+	private function collect(FlowMerge $groups, array $row, array $c): void {
 		$key = trim((string)($row[$c['key']] ?? throw new DomainException('flow_field')));
 		if ($key === '') {
 			throw new DomainException('flow_value');
 		}
 		$score = $c['mode'] === 'min' ? $this->units((string)($row[$c['field']] ?? throw new DomainException('flow_field'))) : 0;
-		if (!isset($groups[$key]) && count($groups) >= self::MERGE_KEYS) {
-			throw new DomainException('flow_limit');
-		}
-		if (!isset($groups[$key]) || $score < $groups[$key][0]) {
-			$groups[$key] = [$score, $row];
-		}
+		$groups->add($key, $score, $row, $this->origin);
 	}
 
 	private function route(string $id, array $row, int $sample, array &$groups): ?array {
@@ -293,6 +362,7 @@ final class Flow {
 			}
 			if (++$this->trace[$id]['count'] <= $sample) {
 				$this->trace[$id]['rows'][] = $row;
+				$this->trace[$id]['origins'][] = $this->origin;
 			}
 			if ($type === 'output') {
 				return $row;
@@ -332,10 +402,13 @@ final class Flow {
 				throw new DomainException('flow_graph');
 			}
 		}
-		$groups = array_fill_keys($this->merges, []);
+		$groups = [];
+		foreach ($this->merges as $id) $groups[$id] = new FlowMerge();
 		foreach ($this->sources as $id => $_) {
 			$this->current = $id;
+			$index = 0;
 			foreach ($sources[$id] as $row) {
+				$this->origin = $sample ? $id . ':' . ++$index : '';
 				$this->checkRow($row);
 				$result = $this->route($id, $row, $sample, $groups);
 				if ($result !== null) {
@@ -345,7 +418,7 @@ final class Flow {
 			}
 		}
 		foreach ($this->merges as $id) {
-			foreach ($groups[$id] as [, $row]) {
+			foreach ($groups[$id]->rows() as [$row, $this->origin]) {
 				$result = $this->route($id, $row, $sample, $groups);
 				if ($result !== null) {
 					yield $result;

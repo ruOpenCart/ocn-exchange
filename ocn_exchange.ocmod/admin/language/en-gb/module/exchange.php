@@ -301,3 +301,11 @@ $_['auto_conflict'] = 'Task stopped. Check the operation history and current val
 $_['auto_unchanged'] = 'No changes.';
 $_['auto_done'] = 'Changes applied. See History for the report and rollback.';
 $_['auto_applied'] = 'Products changed';
+
+$_['api_status'] = 'Enable main store API';
+$_['api_products_read'] = 'Read products';
+$_['api_products_write'] = 'Write prices and stock (requires read)';
+$_['api_orders_read'] = 'Read orders';
+$_['api_customers_read'] = 'Read customers';
+$_['api_help'] = 'Set OCN_EXCHANGE_API_SHA256 on the server. Confirm access on each save with API enabled.';
+$_['api_warning'] = 'I authorize data access for the key holder and accept the risk of price and stock replacement. I tested on a test store, made a separate backup and understand the consequences.';

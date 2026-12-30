@@ -10,22 +10,23 @@ require_once DIR_EXTENSION . 'ocn_exchange/system/library/exchange/flow.php';
 /** One atomic document per flow, including its schedule and bounded audit history. */
 final class FlowStore extends \Opencart\System\Engine\Model {
 	use FlowSchedule;
+	private const PERMISSIONS = SchedulePolicy::PERMISSIONS;
 
 	private const DIR = DIR_STORAGE . 'ocn_exchange/flows/';
 	private const VERSIONS = 20;
 	private const RUNS = 100;
 	private const GRAPH_BYTES = 262144;
 
-	private static function locked(callable $operation): mixed {
+	private static function locked(callable $operation, bool $wait = false): mixed {
 		if (!is_dir(self::DIR) && !@mkdir(self::DIR, 0700, true) && !is_dir(self::DIR)) {
 			throw new DomainException('flow_store');
 		}
 		$lock = @fopen(self::DIR . 'worker.lock', 'c');
 		if (!$lock) throw new DomainException('flow_store');
 		try {
-			if (!flock($lock, LOCK_EX | LOCK_NB)) throw new DomainException('task_busy');
+			if (!flock($lock, LOCK_EX | ($wait ? 0 : LOCK_NB))) throw new DomainException('task_busy');
 			foreach (glob(self::DIR . '*.*') as $path) {
-				if (preg_match('/^[a-f0-9]{32}\.(tmp|part)$/D', basename($path)) && !@unlink($path)) {
+				if (preg_match('/^[a-f0-9]{32}\.tmp$/D', basename($path)) && !@unlink($path)) {
 					throw new DomainException('flow_store');
 				}
 			}
@@ -50,6 +51,10 @@ final class FlowStore extends \Opencart\System\Engine\Model {
 		if (!is_dir(self::DIR)) return;
 		self::locked(static function () {
 			foreach (self::ids() as $id) {
+				if (!empty(self::read($id)['schedule']['running'])) throw new DomainException('task_busy');
+			}
+			self::clearDownloads();
+			foreach (self::ids() as $id) {
 				if (!@unlink(self::DIR . $id . '.json')) throw new DomainException('flow_store');
 			}
 			foreach (glob(self::DIR . 'work/*.tmp') as $path) {
@@ -73,8 +78,12 @@ final class FlowStore extends \Opencart\System\Engine\Model {
 		$tmp = self::DIR . bin2hex(random_bytes(16)) . '.tmp';
 		$json = json_encode($row, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE, 64);
 		try {
-			if (@file_put_contents($tmp, $json) !== strlen($json) || !@rename($tmp, self::DIR . $row['id'] . '.json')) {
-				throw new DomainException('flow_store');
+			if (@file_put_contents($tmp, $json) !== strlen($json)) throw new DomainException('flow_store');
+			// On Windows, a short-lived reader can deny replacement. Keep the old file until rename succeeds.
+			for ($attempt = 0; ; $attempt++) {
+				if (@rename($tmp, self::DIR . $row['id'] . '.json')) break;
+				if (PHP_OS_FAMILY !== 'Windows' || $attempt >= 6) throw new DomainException('flow_store');
+				usleep(5000 << $attempt);
 			}
 		} finally {
 			if (is_file($tmp)) @unlink($tmp);
@@ -109,9 +118,7 @@ final class FlowStore extends \Opencart\System\Engine\Model {
 	private function summary(array $row): array {
 		$schedule = null;
 		if ($row['schedule'] && $this->user->hasPermission('access', 'extension/ocn_exchange/schedule')) {
-			$task = $row['schedule'];
-			$schedule = ['url'=>$task['url'], 'interval'=>$task['interval'], 'enabled'=>$task['enabled'],
-				'next'=>gmdate('Y-m-d H:i:s', $task['next'])];
+			$schedule = $this->publicSchedule($row);
 		}
 		return ['id'=>$row['id'], 'revision'=>$row['revision'], 'name'=>$row['versions'][0]['name'],
 			'updated'=>$row['updated'], 'schedule'=>$schedule];
@@ -134,14 +141,21 @@ final class FlowStore extends \Opencart\System\Engine\Model {
 			if (array_diff(array_keys($edge), ['from','to','port'])) throw new DomainException('flow_graph');
 		}
 		foreach ($graph['nodes'] as $node) {
-			if (array_diff(array_keys($node), ['id','type','config','x','y'])) throw new DomainException('flow_graph');
+			if (array_diff(array_keys($node), ['id','type','config','x','y','group'])) throw new DomainException('flow_graph');
+			if (isset($node['group']) && (!is_string($node['group']) || !preg_match('/^[^\x00-\x1f\x7f]{0,80}$/uD', $node['group']))) {
+				throw new DomainException('flow_graph');
+			}
 			foreach (['x','y'] as $key) {
 				$v = $node[$key] ?? 0;
 				if ((!is_int($v) && !is_float($v)) || abs($v) > 100000) throw new DomainException('flow_graph');
 			}
 			$keys = match ($node['type']) {
-				'source' => ['format','sheet','header','delimiter','encoding'],
-				'output' => ['mode','key','store_id','language_id','fields','format','decimal','profile_id'],
+				'source' => ['format','sheet','header','delimiter','encoding','store_id','language_id','since'],
+				'output' => ['mode','key','store_id','language_id','fields','format','decimal','profile_id','download_images'],
+				'currency' => ['field','from','to','value'],
+				'dictionary' => ['field','entries','missing'],
+				'text' => ['field','op'],
+				'plugin' => ['field','block'],
 				'merge' => ['key','field','mode'],
 				'map' => ['fields'],
 				'concat' => ['field','left','right','separator'],
@@ -159,9 +173,18 @@ final class FlowStore extends \Opencart\System\Engine\Model {
 	}
 
 	public function manage(string $action, array $data): array {
-		$owner = $this->owner(in_array($action, ['schedule','unschedule'], true));
+		$owner = $this->owner(in_array($action, ['schedule','unschedule','pause','resume','enqueue'], true));
 		return self::locked(function () use ($owner, $action, $data) {
 			if ($action === 'list') return $this->listing($owner);
+			if ($action === 'validate') {
+				$graph = $data['graph'] ?? null;
+				if (!is_array($graph) || strlen(json_encode($graph, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE, 48)) > self::GRAPH_BYTES) {
+					throw new DomainException('flow_graph');
+				}
+				new Flow($graph);
+				$this->validateDocument($graph);
+				return ['valid'=>true];
+			}
 			$id = $data['id'] ?? '';
 			$read = in_array($action, ['load','history','runs'], true);
 			if ($action === 'save' && $id === '') {
@@ -173,7 +196,7 @@ final class FlowStore extends \Opencart\System\Engine\Model {
 			if ($action === 'history') {
 				return ['history'=>array_map(static fn($v)=>array_diff_key($v, ['graph'=>true]), $row['versions'])];
 			}
-			if ($action === 'runs') return ['runs'=>$row['runs']];
+			if ($action === 'runs') return ['runs'=>$row['runs'], 'analytics'=>self::analytics($row['runs'])];
 			if ($action === 'load') {
 				$version = $data['version'] ?? '';
 				foreach ($row['versions'] as $item) {
@@ -183,6 +206,7 @@ final class FlowStore extends \Opencart\System\Engine\Model {
 				}
 				throw new DomainException('flow_stale');
 			}
+			if (!empty($row['schedule']['running']) && $action !== 'pause') throw new DomainException('task_busy');
 			// Replacing or deleting a scheduled graph also removes its remote binding.
 			if ($row['schedule']) {
 				$this->owner(true);
@@ -211,6 +235,11 @@ final class FlowStore extends \Opencart\System\Engine\Model {
 				case 'schedule':
 					$row['schedule'] = $this->schedule($row['versions'][0]['graph'], $data);
 					break;
+				case 'pause':
+				case 'resume':
+				case 'enqueue':
+					$this->control($row, $action, $data);
+					break;
 				case 'unschedule':
 					$row['schedule'] = null;
 					break;
@@ -234,10 +263,12 @@ final class FlowStore extends \Opencart\System\Engine\Model {
 	private static function append(array &$row, string $source, array $result, string $error = ''): void {
 		$rows = (int)($result['rows'] ?? 0);
 		$issues = (int)($result['issues'] ?? 0);
-		$reason = $error ?: ($issues ? 'task_issues' : 'task_done');
-		$status = $reason === 'task_done' ? 'ok' : 'error';
+		$reason = $error ?: ($result['outcome'] ?? ($issues ? 'task_issues' : 'task_done'));
+		$status = in_array($reason, ['task_done','auto_done','auto_unchanged'], true) ? 'ok' : 'error';
 		$entry = compact('source','status','reason','rows','issues') + ['date'=>gmdate('Y-m-d H:i:s'), 'version'=>$row['versions'][0]['version']];
-		foreach (['job','revision'] as $key) {
+		foreach (['applied','missing','duration_ms'] as $key) $entry[$key] = (int)($result[$key] ?? 0);
+		$entry['notification'] = 'off';
+		foreach (['job','revision','operation'] as $key) {
 			$value = $result[$key] ?? '';
 			$entry[$key] = is_string($value) && preg_match('/^[a-f0-9]{32}$/D', $value) ? $value : '';
 		}

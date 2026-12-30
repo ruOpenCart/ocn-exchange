@@ -6,18 +6,23 @@ namespace Opencart\Admin\Model\Extension\OcnExchange\Module;
 use DomainException;
 use Ocn\Exchange\Csv;
 use Ocn\Exchange\Flow;
+use Ocn\Exchange\FlowImages;
+use Ocn\Exchange\FlowJson;
 use Ocn\Exchange\ImportReader;
 use Ocn\Exchange\StreamWriter;
 use Ocn\Exchange\XmlExport;
 
 require_once __DIR__ . '/import_job.php';
 require_once __DIR__ . '/profile.php';
+require_once __DIR__ . '/flow_catalog.php';
+require_once __DIR__ . '/../../../system/library/exchange/flow_images.php';
+require_once __DIR__ . '/../../../system/library/exchange/flow_json.php';
 require_once __DIR__ . '/../../../system/library/exchange/flow.php';
 require_once __DIR__ . '/../../../system/library/exchange/import_reader.php';
 require_once __DIR__ . '/../../../system/library/exchange/bootstrap.php';
 require_once __DIR__ . '/../../../system/library/exchange/xml_export.php';
 
-/** Local uploads only. Import targets stop at the regular comparison screen. */
+/** Import targets stop at the regular comparison screen. */
 final class FlowRunner extends \Opencart\System\Engine\Model {
 	private const DIR = DIR_STORAGE . 'ocn_exchange/flows/work/';
 	private string $error = '';
@@ -26,12 +31,22 @@ final class FlowRunner extends \Opencart\System\Engine\Model {
 		return $this->error;
 	}
 
-	public function run(array $graph, array $files, array $settings, int $sample, bool $full): array {
+	public function currencies(): array {
+		$rates = [];
+		foreach ($this->db->query('SELECT code,CAST(value AS DECIMAL(15,8)) AS value FROM ' . DB_PREFIX . 'currency WHERE status=1 AND value>0 ORDER BY code')->rows as $row) {
+			$rates[$row['code']] = (string)$row['value'];
+		}
+		return $rates;
+	}
+
+	public function run(array $graph, array $files, array $settings, int $sample, bool $full, bool $confirmImages = false, ?callable $progress = null): array {
 		$this->error = '';
 		if (!in_array($sample, [10, 50, 100], true)) {
 			throw new DomainException('flow_limit');
 		}
-		$flow = new Flow($graph);
+		$rates = is_array($graph['nodes'] ?? null) && in_array('currency', array_column($graph['nodes'], 'type'), true)
+			? $this->currencies() : [];
+		$flow = new Flow($graph, $rates);
 		$inputs = [];
 		foreach ($graph['nodes'] as $node) {
 			if ($node['type'] === 'source') {
@@ -46,9 +61,26 @@ final class FlowRunner extends \Opencart\System\Engine\Model {
 		if ($profile === false || $profile < 0 || ($profile && (count($inputs) !== 1 || $mode !== 'products'))) {
 			throw new DomainException('catalog_profile_invalid');
 		}
+		// Narrow price/stock runs need no descriptions, codes or category relations.
+		$basic = ['product_id','price','quantity','model','status','date_added','date_modified','manufacturer_id','image'];
+		$narrow = $full && is_array($output['fields'] ?? null) && !array_diff($output['fields'], $basic);
+		foreach ($graph['nodes'] as $node) {
+			if (!$narrow || in_array($node['type'], ['source','output'], true)) continue;
+			$c = $node['config'] ?? [];
+			if (!in_array($node['type'], ['formula','currency','condition','filter','merge'], true)
+				|| !in_array($c['field'] ?? '', $basic, true) || !in_array($c['key'] ?? 'product_id', $basic, true)
+				|| str_starts_with($c['value'] ?? '', '@')) $narrow = false;
+		}
 		$saved = $sources = [];
+		$demo = !$full && !$files && !in_array('catalog', array_column($inputs, 'format'), true);
 		foreach ($inputs as $id => $config) {
-			if (!$full && !$files) {
+			if (($config['format'] ?? '') === 'catalog') {
+				if ($profile || isset($files[$id])) {
+					$this->error = $id;
+					throw new DomainException('flow_input');
+				}
+				$sources[$id] = (new FlowCatalog($this->registry))->rows($config, $full ? 0 : $sample, $narrow);
+			} elseif ($demo) {
 				$sources[$id] = $this->demo();
 			} elseif (!isset($files[$id])) {
 				$this->error = $id;
@@ -56,11 +88,14 @@ final class FlowRunner extends \Opencart\System\Engine\Model {
 			} else {
 				$sources[$id] = $this->source($files[$id], $config, $mode === 'categories', $full ? 0 : $sample, $profile, $saved);
 			}
+			if ($progress) {
+				$sources[$id] = $this->report($sources[$id], $progress, count($sources) - 1, count($inputs));
+			}
 		}
 		$fields = $output['fields'] ?? [];
 		$format = $mode === 'file' ? ($output['format'] ?? 'csv') : 'csv';
 		if (!in_array($mode, ['prices','products','categories','file'], true)
-			|| !in_array($format, ['csv','xlsx','xml','yml'], true) || !is_array($fields)
+			|| !in_array($format, ['csv','xlsx','xml','yml','json'], true) || !is_array($fields)
 			|| !array_is_list($fields) || count($fields) > 128 || ($full && !$fields)) {
 			throw new DomainException('flow_field');
 		}
@@ -74,6 +109,19 @@ final class FlowRunner extends \Opencart\System\Engine\Model {
 		$count = 0;
 		$result = [];
 		$rows = $flow->run($sources, $sample);
+		if (in_array($output['download_images'] ?? false, [true, 1, '1'], true)) {
+			if ($mode !== 'products' || !array_intersect(['image','images'], $fields)) {
+				throw new DomainException('flow_field');
+			}
+			if ($full && !$confirmImages) {
+				throw new DomainException('flow_image_confirm');
+			}
+			if (!$this->user->hasPermission('modify', 'catalog/product')) {
+				throw new DomainException('error_permission');
+			}
+			$images = new FlowImages();
+			$rows = $images->rows($rows, $fields, $full);
+		}
 		try {
 			if (!$full) {
 				// Discover source columns even before the user has mapped the output fields.
@@ -95,6 +143,9 @@ final class FlowRunner extends \Opencart\System\Engine\Model {
 						'store_id'=>$output['store_id'] ?? 0, 'language_id'=>$output['language_id'] ?? '',
 						'decimal'=>$saved['decimal'] ?? $output['decimal'] ?? '.'
 					];
+					if (isset($images)) {
+						$images->save();
+					}
 					$result = (new ImportJob($this->registry))->scheduled($path, $profile, $data, $settings, $saved);
 				}
 			}
@@ -110,11 +161,24 @@ final class FlowRunner extends \Opencart\System\Engine\Model {
 		return $result + ['trace'=>$this->trace($flow->trace()), 'rows'=>$count, 'issues'=>0];
 	}
 
+	/** Each source has an equal share of the reading phase. Avoid a second pass to count rows. */
+	private function report(iterable $rows, callable $progress, int $index, int $total): \Generator {
+		$count = 0;
+		foreach ($rows as $row) {
+			if ($count % 500 === 0) {
+				$progress(10 + (int)(75 * ($index + $count / ($count + 10000)) / $total));
+			}
+			$count++;
+			yield $row;
+		}
+		$progress(10 + (int)(75 * ($index + 1) / $total));
+	}
+
 	/** Keep counts for all nodes and spread the response budget across their first rows. */
 	private function trace(array $trace): array {
 		$result = [];
 		foreach ($trace as $id => $node) {
-			$result[$id] = ['count'=>$node['count'], 'rows'=>[]];
+			$result[$id] = ['count'=>$node['count'], 'rows'=>[], 'origins'=>[]];
 		}
 		$remaining = 3 * 1024 * 1024 - strlen(json_encode($result, JSON_THROW_ON_ERROR));
 		for ($i = 0; $trace; $i++) {
@@ -124,12 +188,14 @@ final class FlowRunner extends \Opencart\System\Engine\Model {
 					continue;
 				}
 				$row = $node['rows'][$i];
-				$size = strlen(json_encode($row, JSON_THROW_ON_ERROR)) + 1;
+				$origin = $node['origins'][$i];
+				$size = strlen(json_encode([$row, $origin], JSON_THROW_ON_ERROR)) + 2;
 				if ($size > $remaining) {
 					unset($trace[$id]);
 					continue;
 				}
 				$result[$id]['rows'][] = $row;
+				$result[$id]['origins'][] = $origin;
 				$remaining -= $size;
 			}
 		}
@@ -151,6 +217,21 @@ final class FlowRunner extends \Opencart\System\Engine\Model {
 		$delimiter = $config['delimiter'] ?? ';';
 		$encoding = $config['encoding'] ?? 'UTF-8';
 		$format = strtolower(pathinfo($file['name'], PATHINFO_EXTENSION));
+		if (($config['format'] ?? '') === 'json' && $format !== 'json') {
+			throw new DomainException('flow_input');
+		}
+		if ($format === 'json') {
+			if ($profile || $sheet !== 0 || $header !== 1) {
+				throw new DomainException('flow_input');
+			}
+			foreach ((new FlowJson())->rows($file['tmp_name']) as $row) {
+				yield $row;
+				if ($limit && --$limit === 0) {
+					return;
+				}
+			}
+			return;
+		}
 		if ($sheet === false || $sheet < 0 || $header < 1 || !is_string($delimiter) || !is_string($encoding)
 			|| (in_array($format, ['xml','yml'], true) && $header !== 1)) {
 			throw new DomainException('flow_input');
@@ -254,7 +335,9 @@ final class FlowRunner extends \Opencart\System\Engine\Model {
 						throw new DomainException('flow_limit');
 					}
 				} else {
-					$part = XmlExport::part($format, $fields, [$row], $first, false);
+					$part = $format === 'json'
+						? ($first ? '[' : ',') . json_encode(array_combine($fields, $row), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)
+						: XmlExport::part($format, $fields, [$row], $first, false);
 				}
 				if (fwrite($file, $part) !== strlen($part)) {
 					throw new DomainException('task_storage');
@@ -262,7 +345,7 @@ final class FlowRunner extends \Opencart\System\Engine\Model {
 				$first = false;
 			}
 			if ($format !== 'stage') {
-				$end = XmlExport::part($format, $fields, [], false, true);
+				$end = $format === 'json' ? ']' : XmlExport::part($format, $fields, [], false, true);
 				if (fwrite($file, $end) !== strlen($end)) {
 					throw new DomainException('task_storage');
 				}

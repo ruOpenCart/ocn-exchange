@@ -10,6 +10,8 @@ class Exchange extends \Opencart\System\Engine\Model {
 	private const DEFAULTS = ['status' => 0, 'file_days' => 1, 'report_days' => 30, 'snapshot_days' => 14];
 
 	public function install(): void {
+		$this->load->model('extension/ocn_exchange/module/api');
+		$this->model_extension_ocn_exchange_module_api->install();
 		$this->load->model('extension/ocn_exchange/kit/setup');
 		$this->model_extension_ocn_exchange_kit_setup->install();
 		$this->load->model('extension/ocn_exchange/module/export_job');
@@ -54,6 +56,9 @@ class Exchange extends \Opencart\System\Engine\Model {
 		$this->model_extension_ocn_exchange_module_profile->uninstall();
 		$this->load->model('setting/setting');
 		$this->model_setting_setting->deleteSetting(self::CODE);
+		$this->model_setting_setting->deleteSetting('module_ocn_exchange_api');
+		$this->load->model('extension/ocn_exchange/module/api');
+		$this->model_extension_ocn_exchange_module_api->uninstall();
 		$this->load->model('user/user_group');
 		$route = 'extension/ocn_exchange/module/exchange';
 		foreach ($this->model_user_user_group->getUserGroups() as $group) {

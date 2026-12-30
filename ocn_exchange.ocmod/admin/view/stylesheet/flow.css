@@ -91,3 +91,18 @@
     #flow-root #fx-name {order:-1;flex-basis:100%}
     #fx-table {border-left:none;border-top:1px solid var(--line)}
 }
+
+#flow-root.fx-full {position:fixed;inset:0;z-index:1050;overflow:auto;background:var(--paper);padding:12px;margin:0}
+#flow-root .fx-line {flex-wrap:wrap}
+#fx-versus {max-width:190px;margin-inline-start:auto}
+#fx-mini {position:absolute;right:12px;bottom:12px;width:146px;height:68px;background:var(--paper);border:1px solid var(--line);border-radius:8px}
+#fx-mini button {position:absolute;padding:0;border:0;min-width:3px;min-height:4px;background:var(--muted);border-radius:2px}
+#fx-mini .current,#fx-mini button:hover {background:var(--blue)}
+#fx-pairs {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+#fx-pairs>div {overflow:auto;max-height:146px}
+#fx-pairs>div button {display:block;color:inherit;background:var(--soft);border:1px solid var(--line);border-radius:5px;text-align:start;overflow:hidden;width:100%;margin-top:3px;padding:4px}
+#fx-pairs>div button:hover {border-color:var(--blue)}
+#fx-pairs>div button[draggable=true] {cursor:grab}
+#fx-list input[type=checkbox] {width:auto;margin-inline-end:8px}
+@media(min-width:901px){#flow-root aside {max-height:405px;overflow:auto}}
+@media(max-width:700px){#fx-mini {display:none}}

@@ -46,7 +46,10 @@ class Upgrade extends \Opencart\System\Engine\Model {
 		}
 		try {
 			foreach ($this->pending() as $table => $changes) {
-				if ($table === 'details') {
+				if ($table === 'api') {
+					$this->load->model('extension/ocn_exchange/module/api');
+					$this->model_extension_ocn_exchange_module_api->install();
+				} elseif ($table === 'details') {
 					DetailFields::install($this->db);
 				} elseif ($table === 'profile' || $table === 'mutex') {
 					// Install only the missing structures, without changing settings or user groups.
@@ -64,7 +67,7 @@ class Upgrade extends \Opencart\System\Engine\Model {
 
 	/** Inspect actual structures so a retry can continue after any completed DDL statement. */
 	private function pending(): array {
-		$names = [...array_keys(self::COLUMNS), 'profile', 'mutex', 'details'];
+		$names = [...array_keys(self::COLUMNS), 'profile', 'mutex', 'details', 'api_sync','api_seen','api_write'];
 		$list = implode(',', array_map(fn($name) => "'" . $this->db->escape(self::PREFIX . $name) . "'", $names));
 		$where = "TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ($list)";
 		$columns = $indexes = $pending = [];
@@ -98,6 +101,7 @@ class Upgrade extends \Opencart\System\Engine\Model {
 		if (!isset($columns['mutex']) || !$this->db->query('SELECT id FROM ' . self::PREFIX . 'mutex WHERE id=1')->num_rows) {
 			$pending['mutex'] = [];
 		}
+		if (!isset($columns['api_sync'], $columns['api_seen'], $columns['api_write'])) $pending['api'] = [];
 		return $pending;
 	}
 }

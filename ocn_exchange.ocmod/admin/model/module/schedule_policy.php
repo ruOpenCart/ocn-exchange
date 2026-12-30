@@ -3,6 +3,12 @@ namespace Opencart\Admin\Model\Extension\OcnExchange\Module;
 
 /** Automatic runs are limited to one Operation batch. Check the entire journal, not the preview sample. */
 final class SchedulePolicy {
+	public const PERMISSIONS = [
+		'access'=>['extension/ocn_exchange/module/exchange','extension/ocn_exchange/import','extension/ocn_exchange/profile',
+			'extension/ocn_exchange/schedule','catalog/product'],
+		'modify'=>['extension/ocn_exchange/import','extension/ocn_exchange/schedule']
+	];
+
 	public static function fingerprint(array $settings): string {
 		if (!Supplier::active($settings) || ($settings['mode'] ?? '') !== 'products'
 			|| ($settings['key'] ?? '') !== 'supplier_sku'
@@ -23,7 +29,7 @@ final class SchedulePolicy {
 		return $limits;
 	}
 
-	public static function check(array $row, array $limits): void {
+	public static function check(array $row, array $limits, bool $protectStock = false): void {
 		$before = $row['before'];
 		$after = $row['after'];
 		$allowed = ['price'=>true, 'quantity'=>true];
@@ -41,6 +47,7 @@ final class SchedulePolicy {
 			}
 		}
 		if ($before['quantity'] !== $after['quantity'] && ($after['quantity'] < 0
+			|| ($protectStock && (int)$before['quantity'] > 0 && (int)$after['quantity'] === 0)
 			|| abs((int)$after['quantity'] - (int)$before['quantity']) > $limits['auto_stock'])) {
 			throw new \DomainException('auto_limit');
 		}

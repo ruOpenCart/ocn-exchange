@@ -9,6 +9,12 @@ class Exchange extends \Opencart\System\Engine\Controller {
 	private const ROUTE = 'extension/ocn_exchange/module/exchange';
 	private const MAX_DAYS = ['file_days' => 30, 'report_days' => 365, 'snapshot_days' => 365];
 
+	private const API = ['status','products_read','products_write','orders_read','customers_read'];
+
+	private function apiAdmin(): bool {
+		return $this->user->hasPermission('modify', 'user/user_permission') && $this->user->hasPermission('modify', self::ROUTE);
+	}
+
 	public function install(): void {
 		if (($this->request->get['route'] ?? '') === 'extension/module.install' && $this->user->hasPermission('modify', 'extension/module')) {
 			$this->load->model(self::ROUTE);
@@ -63,6 +69,9 @@ class Exchange extends \Opencart\System\Engine\Controller {
 		$this->load->model(self::ROUTE);
 		$model = $this->model_extension_ocn_exchange_module_exchange;
 		$data['settings'] = $model->settings();
+		if ($this->apiAdmin()) {
+			foreach (self::API as $key) $data['api_flags'][$key] = (int)$this->config->get('module_ocn_exchange_api_' . $key);
+		}
 		$import = 'extension/ocn_exchange/import';
 		$data['can_import'] = $this->user->hasPermission('access', $import) && $this->user->hasPermission('access', 'catalog/product');
 		$operation = 'extension/ocn_exchange/operation';
@@ -114,6 +123,8 @@ class Exchange extends \Opencart\System\Engine\Controller {
 		if ($data['can_import'] && $data['can_profiles'] && $data['settings']['status'] && $this->user->hasPermission('modify', $import)) {
 			$this->load->language('extension/ocn_exchange/module/flow');
 			$data['flow_url'] = $this->url->link($import . '.flow', $token);
+			require_once DIR_EXTENSION . 'ocn_exchange/system/library/exchange/flow_blocks.php';
+			$data['flow_plugins'] = \Ocn\Exchange\FlowBlocks::labels((string)$this->config->get('config_language_admin'));
 			$data['flow_i18n'] = $this->language->get('flow_labels');
 			$data['flow_panel'] = $this->load->view('extension/ocn_exchange/module/flow', $data);
 		}
@@ -150,11 +161,26 @@ class Exchange extends \Opencart\System\Engine\Controller {
 				}
 			}
 
+			if (isset($post['api_form'])) {
+				$api = [];
+				foreach (self::API as $key) $api['module_ocn_exchange_api_' . $key] = (int)(($post['api_' . $key] ?? '') === '1');
+				if (!$this->apiAdmin() || ($api['module_ocn_exchange_api_status'] && ($post['api_ack'] ?? '') !== '1')
+					|| ($api['module_ocn_exchange_api_products_write'] && !$api['module_ocn_exchange_api_products_read'])) {
+					$json['error']['warning'] = $this->language->get('api_warning');
+					$this->response->addHeader('Content-Type: application/json');
+					$this->response->setOutput(json_encode($json));
+					return;
+				}
+			}
 			if (isset($json['error'])) {
 				$json['error']['warning'] = $this->language->get('error_settings');
 			} else {
 				$this->load->model(self::ROUTE);
 				$this->model_extension_ocn_exchange_module_exchange->save($settings);
+				if (isset($api)) {
+					$this->load->model('setting/setting');
+					$this->model_setting_setting->editSetting('module_ocn_exchange_api', $api);
+				}
 				$json['success'] = $this->language->get('text_success');
 			}
 		}

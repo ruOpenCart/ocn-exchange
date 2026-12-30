@@ -23,6 +23,7 @@ function expectScheduleFailure(string $code, callable $test): void {
 	}
 	throw new RuntimeException("Missing $code");
 }
+expectScheduleFailure('auto_limit', fn()=>SchedulePolicy::check($row, $limits, true));
 expectScheduleFailure('auto_profile', fn()=>SchedulePolicy::fingerprint(array_replace_recursive($settings, ['mapping'=>[3=>'category']])));
 foreach (['auto_rows'=>101,'auto_price'=>51,'auto_stock'=>0] as $field=>$bad) {
 	expectScheduleFailure('auto_limit', fn()=>SchedulePolicy::limits([$field=>$bad] + $limits));

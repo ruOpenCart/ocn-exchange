@@ -74,6 +74,8 @@ if SMOKE and (PLATFORM or UPDATER or DEMO or FLOW or SCHEDULE or SUPPLIER or ORD
 LAYERS = FLOW or LAYERS or ORDER12 or SUPPLIER or SCHEDULE or XML
 if LAYERS or UPDATER:
     PHP += ['-d', 'upload_max_filesize=8M', '-d', 'post_max_size=10M']
+if FLOW and os.getenv('OCN_FLOW_SCALE'):
+    PHP += ['-d', 'max_execution_time=300']
 ROUTE = 'extension/ocn_exchange/module/exchange'
 SECRET = secrets.token_hex(9)
 if DEMO:
@@ -160,6 +162,8 @@ def test(tmp):
         monitor.write_text("""<?php
 if (str_starts_with($_GET['route'] ?? '', 'extension/ocn_exchange/')) {
     register_shutdown_function(static function () {
+        $e = error_get_last();
+        if ($e && $e['type'] === E_ERROR) file_put_contents(__DIR__.'/fatal.log', basename($e['file']).' '.$e['line'].' '.substr($e['message'],0,80));
         file_put_contents(__DIR__.'/peak.log', memory_get_peak_usage(true).PHP_EOL, FILE_APPEND);
     });
 }
@@ -191,6 +195,8 @@ if (str_starts_with($_GET['route'] ?? '', 'extension/ocn_exchange/')) {
             [] if SMOKE or DEMO or LAYERS or SCOPE or UPDATER or DETAILS or CATALOG or PLATFORM in ('core', 'ai', 're') or CALC else ['operation step'])
         assert sorted(expected) == sorted(allowed), ('Unexpected SQL failures', expected)
     finally:
+        if (tmp/'fatal.log').exists():
+            print('PHP fatal', (tmp/'fatal.log').read_text(errors='replace'), flush=True)
         if server:
             server.terminate()
             server.wait()
@@ -213,16 +219,21 @@ def exercise(base, sql, peaks):
         if isinstance(data, (Path, tuple)):
             boundary = secrets.token_hex()
             headers['Content-Type'] = 'multipart/form-data; boundary=' + boundary
-            name, content, options = (data.name, data.read_bytes(), {}) if isinstance(data, Path) else data
+            name, content, options = (data.name, data.read_bytes(), {}) if isinstance(data, Path) else data[:3]
+            extra = data[3] if isinstance(data, tuple) and len(data)>3 else {}
             field = 'file_n1' if route == 'extension/ocn_exchange/import.flow' and 'payload' in options else 'file'
             params = ''.join(f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'
                              for k, v in options.items())
             data = (params + f'--{boundary}\r\nContent-Disposition: form-data; name="{field}"; filename="{name}"\r\n'
-                    'Content-Type: application/octet-stream\r\n\r\n').encode() + content + f'\r\n--{boundary}--\r\n'.encode()
+                    'Content-Type: application/octet-stream\r\n\r\n').encode() + content
+            for key, value in extra.items():
+                data += (f'\r\n--{boundary}\r\nContent-Disposition: form-data; name="{key}"; filename="second.csv"\r\n'
+                         'Content-Type: application/octet-stream\r\n\r\n').encode() + value
+            data += f'\r\n--{boundary}--\r\n'.encode()
         elif data is not None:
             data = urlencode(data, doseq=True).encode()
         # Installing a full language pack is a separate, long-running setup request.
-        timeout = 120 if FLOW or route.startswith(('extension/language.install&', 'extension/ocn_exchange/schedule.run')) else 20
+        timeout = 320 if FLOW and os.getenv('OCN_FLOW_SCALE') else 120 if FLOW or route.startswith(('extension/language.install&', 'extension/ocn_exchange/schedule.run')) else 20
         with browser.open(http.Request(url, data, headers), timeout=timeout) as reply:
             return reply.read() if binary else reply.read().decode('utf-8')
 
@@ -277,7 +288,10 @@ def exercise(base, sql, peaks):
         sql("UPDATE oc_setting SET value='ru-ru' WHERE `key`='config_language_admin'")
         assert api(ROUTE + '.save', dict(status=1, file_days=1, report_days=30, snapshot_days=14))['success']
         if FLOW:
-            from flow_test import cases
+            if os.getenv('OCN_FLOW_SCALE'):
+                from flow_scale import cases
+            else:
+                from flow_test import cases
             cases(api, request, sql, peaks, base, SECRET, PHP)
             return
         if SCHEDULE:

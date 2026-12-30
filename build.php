@@ -41,6 +41,10 @@ $files[] = 'admin/controller/profile.php';
 foreach (['admin/controller/flow_actions.php', 'admin/view/javascript/drawflow.min.js', 'admin/view/javascript/flow.js',
 	'admin/view/stylesheet/drawflow.min.css', 'admin/view/stylesheet/flow.css', 'admin/view/template/module/flow.twig',
 	'admin/model/module/flow_runner.php', 'admin/model/module/flow_store.php', 'admin/model/module/flow_schedule.php',
+	'admin/model/module/flow_queue.php', 'admin/model/module/flow_queue_notify.php', 'admin/model/module/flow_catalog.php',
+	'admin/model/module/api.php', 'catalog/controller/module/api.php', 'system/library/exchange/api.php', 'system/library/exchange/api_store.php',
+	'system/library/exchange/flow_json.php', 'system/library/exchange/flow_images.php',
+	'system/library/exchange/flow_blocks.php', 'system/library/exchange/flow_merge.php',
 	'system/library/exchange/flow.php', 'system/library/licenses/drawflow.txt'] as $component) {
 	$files[] = $component;
 }

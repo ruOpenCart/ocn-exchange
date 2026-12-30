@@ -753,6 +753,17 @@
                     {% if can_modify %}<div class="form-text">{{ help_reload }}</div>{% endif %}
                     <div id="error-status" class="invalid-feedback"></div>
                   </div>
+                  {% if api_flags %}
+                  <details class="mb-4">
+                    <summary class="fw-semibold">REST API · HTTPS</summary>
+                    <input type="hidden" name="api_form" value="1"/>
+                    {% for key, on in api_flags %}
+                    <label class="d-block my-2"><input class="form-check-input" type="checkbox" name="api_{{ key }}" value="1"{% if on %} checked{% endif %}/> {{ _context['api_' ~ key] }}</label>
+                    {% endfor %}
+                    <p class="text-muted">{{ api_help }}</p>
+                    <label><input type="checkbox" class="form-check-input" name="api_ack" value="1" autocomplete="off"/> {{ api_warning }}</label>
+                  </details>
+                  {% endif %}
                   <h2 class="h5">{{ text_retention }}</h2>
                   <p class="text-muted">{{ text_scope }}</p>
                   {% for key, max in max_days %}

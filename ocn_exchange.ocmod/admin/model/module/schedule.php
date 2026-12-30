@@ -14,11 +14,7 @@ require_once __DIR__ . '/schedule_apply.php';
 final class Schedule extends \Opencart\System\Engine\Model {
 	use ScheduleApply;
 	private const DIR = DIR_STORAGE . 'ocn_exchange/schedules/';
-	private const PERMISSIONS = [
-		'access'=>['extension/ocn_exchange/module/exchange','extension/ocn_exchange/import','extension/ocn_exchange/profile',
-			'extension/ocn_exchange/schedule','catalog/product'],
-		'modify'=>['extension/ocn_exchange/import','extension/ocn_exchange/schedule']
-	];
+	private const PERMISSIONS = SchedulePolicy::PERMISSIONS;
 
 	private static function lock() {
 		if (!is_dir(self::DIR) && !@mkdir(self::DIR, 0700, true) && !is_dir(self::DIR)) {
@@ -214,7 +210,7 @@ final class Schedule extends \Opencart\System\Engine\Model {
 		$code = $error->getMessage();
 		return in_array($code, ['error_permission','error_risk_ack','task_storage','task_maintenance','task_busy','task_invalid','task_profile',
 			'source_invalid','source_blocked','source_auth','source_failed','source_size','source_support',
-			'catalog_profile_headers','supplier_profile_changed','task_issues','auto_conflict','auto_limit','auto_profile'], true) ? $code : 'task_failed';
+			'catalog_profile_headers','supplier_profile_changed','task_issues','task_incomplete','auto_conflict','auto_limit','auto_profile'], true) ? $code : 'task_failed';
 	}
 
 	private function notify(array &$row): void {
@@ -258,14 +254,14 @@ final class Schedule extends \Opencart\System\Engine\Model {
 		});
 	}
 
-	public function worker(string $only): int {
+	public function worker(string $only, bool $queued = false): int {
 		if (PHP_SAPI !== 'cli') throw new \DomainException('error_permission');
 		$lock = self::lock();
 		try {
 			$failed = false;
 			if ($only && !preg_match('/^[a-f0-9]{32}$/D', $only)) throw new \DomainException('task_invalid');
-			$ids = $only ? (is_file(self::DIR . $only . '.json') ? [$only] : [])
-				: array_map(fn($path)=>basename($path, '.json'), glob(self::DIR . '*.json'));
+			$ids = $queued ? [] : ($only ? (is_file(self::DIR . $only . '.json') ? [$only] : [])
+				: array_map(fn($path)=>basename($path, '.json'), glob(self::DIR . '*.json')));
 			foreach ($ids as $id) {
 				$row = $this->read($id);
 				if ($row['reason'] === 'task_interrupted') {
@@ -284,7 +280,7 @@ final class Schedule extends \Opencart\System\Engine\Model {
 			if (!$only || !$ids) {
 				require_once __DIR__ . '/flow_store.php';
 				$flows = new FlowStore($this->registry);
-				if ($flows->worker($only, $this->asOwner(...))) $failed = true;
+				if ($flows->worker($only, $this->asOwner(...), $queued)) $failed = true;
 			}
 			return $failed ? 1 : 0;
 		} finally {
