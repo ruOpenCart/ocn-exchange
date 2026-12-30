@@ -499,7 +499,7 @@
             if (!data[key].length) line(t.empty);
             for (const r of data[key]) {
                 if (key==='history') line('v'+r.version+' · '+r.name+' · '+r.updated+' UTC',()=>load(current.id,r.version));
-                else line([r.date+' UTC','v'+r.version,t[r.source],r.status==='ok'?t.ok:(t[r.reason]||r.reason),t.count+' '+r.rows,t.issues+' '+r.issues,t.absent+' '+(r.missing||0),t.applied+' '+(r.applied||0),r.notification||''].join(' · '),
+                else line([r.date+' UTC','v'+r.version,t[r.source],r.status==='ok'?t.ok:(t[r.reason]||t.task_failed),t.count+' '+r.rows,t.issues+' '+r.issues,t.absent+' '+(r.missing||0),t.applied+' '+(r.applied||0),t[r.notification]||t.off].join(' · '),
                     r.job ? ()=>busy(async()=>{
                         const {flow}=await request('load',{id:current.id,version:r.version});
                         review(r,flow.graph.nodes.find(n=>n.type==='output').config);

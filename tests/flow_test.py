@@ -112,7 +112,8 @@ def cases(api, request, sql, peaks, base, secret, php):
         print('HTTP CSV', count, len(body), round(time.perf_counter()-start, 3), flush=True)
         assert len(body.splitlines()) == count+1 and b'25' in body.splitlines()[1], body[:140]
     send('delete', **ref, error=True)
-    assert not send('delete', **ref, ocn_risk_ack='1')['flows']
+    if not os.getenv('OCN_FLOW_UI'):
+        assert not send('delete', **ref, ocn_risk_ack='1')['flows']
     import supplier_test as supplier
     supplier.seed(sql, 1)
     settings = dict(mode='products', store_id='0', language_id=language, supplier='1', markup='25',
@@ -134,3 +135,4 @@ def cases(api, request, sql, peaks, base, secret, php):
             sql("UPDATE oc_setting SET value='" + lang + "' WHERE `key`='config_language_admin'")
             subprocess.run(['node', os.path.join(os.path.dirname(__file__), 'flow_ui.cjs')],
                            env=dict(os.environ, TEST_URL=base.split('index.php')[0], LAB_PASS=secret, LAB_LANG=lang), check=True)
+        send('delete', **ref, ocn_risk_ack='1')
